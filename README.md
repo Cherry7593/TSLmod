@@ -1,3 +1,34 @@
 # TSLmod
 
-TSL 服务器官方 Fabric 客户端主模组（支持 Minecraft `1.21.11`、`26.1.2`、`26.2`、`26.3`）。
+TSL 服务器官方 Fabric 客户端主模组。`0.1.0` 内置对应 Minecraft 版本的 **YuiRoad 2.0.1**，不需要另装 YuiRoad 或它的 `protocol` 包。主模组本身只加载 `config/tslmod.json` 并记录启动版本，不新增快捷键、弹窗或 HUD。
+
+## 安装
+
+| Minecraft | 运行所需 Java | 构建采用的 Fabric API |
+| --- | --- | --- |
+| 1.21.11 | 21+ | `0.141.6+1.21.11` |
+| 26.1.2 | 25+ | `0.155.3+26.1.2` |
+| 26.2 | 25+ | `0.161.0+26.2` |
+| 26.3 | 25+ | `0.165.0+26.3` |
+
+使用 Fabric Loader **0.19.5 或更新**，在客户端 `mods/` 安装匹配游戏版本的 Fabric API、Fabric Language Kotlin **1.14.2+kotlin.2.4.21 或更新**，再放入一个 `tslmod-fabric-0.1.0+mc<游戏版本>.jar`。不要同时放入四个版本。
+
+## 构建与本机联调
+
+用 **JDK 25** 构建全部四版，包括 Java 21 目标的 `1.21.11`：
+
+```bash
+# macOS / Homebrew；其他系统请指向本机 JDK 25
+export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
+export PATH="$JAVA_HOME/bin:$PATH"
+./gradlew build --no-daemon
+```
+
+成品在 `mod/versions/<mc>/build/libs/`。默认从同级 `YuiRoad` 或工作区上两层的 `YuiRoad` 读取已构建成品；找不到才尝试 GitHub Release。若 Release 尚未发布或私库资产不能直接下载，请先准备本地成品，任选其一：
+
+```bash
+./gradlew build -PyuiroadJarDir=/path/to/four-jars
+./gradlew build -PyuiroadRepo=/path/to/YuiRoad
+```
+
+仓库目录必须已有 `mod/versions/<mc>/build/libs/yuiroad-fabric-2.0.1+mc<mc>.jar`；TSLmod **不会改动或构建**该仓库。只构建一个版本可用 `./gradlew :mod:26.3:build`。打包后的逐字节核验见 [AGENTS.md](AGENTS.md)。

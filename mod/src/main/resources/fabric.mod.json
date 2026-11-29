@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "tslmod",
+  "version": "${version}",
+  "name": "TSLmod",
+  "description": "TSL 服务器官方客户端主模组（内置 YuiRoad）",
+  "authors": ["Chryui"],
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      { "adapter": "kotlin", "value": "cn.zenoxs.tslmod.client.TslModClient" }
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${loader}",
+    "minecraft": "${mc}",
+    "fabric-language-kotlin": ">=${fabricKotlin}",
+    "fabric-api": "*",
+    "java": ">=${target}"
+  }
+}

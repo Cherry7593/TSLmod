@@ -49,10 +49,10 @@ jobs:
           python3 tools/verify_jars.py "$version" "$YUIROAD_VERSION" ../YuiRoad
           mkdir -p build/artifact
           for mc in 1.21.11 26.1.2 26.2 26.3; do
-            cp "mod/versions/$mc/build/libs/tslmod-fabric-$version+mc$mc.jar" build/artifact/
+            cp "mod/versions/$mc/build/libs/TSLmod-$version-$mc.jar" build/artifact/
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: tslmod-fabric
+          name: TSLmod
           path: TSLmod/build/artifact/*.jar
           if-no-files-found: error

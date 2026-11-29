@@ -16,7 +16,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 python3 tools/verify_jars.py "$(./gradlew -q printVersion)" 2.0.1 /path/to/YuiRoad
 ```
 
-根 `build` 会跑四版单测并产出 `mod/versions/<mc>/build/libs/tslmod-fabric-<版本>+mc<mc>.jar`。CI 需要仓库 Actions secret `YUIROAD_READ_TOKEN`（仅授予私有 `Cherry7593/YuiRoad` 的 Contents 只读权限，默认 `GITHUB_TOKEN` 不能跨私库检出）。完整 CI 仅适用于能获得该 secret 的受信任分支或同仓 PR；不要向 fork PR 提供令牌。CI 在隔离的同级目录检出对应 `v<yuiroadVersion>` tag 并构建四个上游包，然后执行相同的构建与核验。
+根 `build` 会跑四版单测并产出 `mod/versions/<mc>/build/libs/TSLmod-<版本>-<mc>.jar`。CI 需要仓库 Actions secret `YUIROAD_READ_TOKEN`（仅授予私有 `Cherry7593/YuiRoad` 的 Contents 只读权限，默认 `GITHUB_TOKEN` 不能跨私库检出）。完整 CI 仅适用于能获得该 secret 的受信任分支或同仓 PR；不要向 fork PR 提供令牌。CI 在隔离的同级目录检出对应 `v<yuiroadVersion>` tag 并构建四个上游包，然后执行相同的构建与核验。
 
 ## YuiRoad Jar-in-Jar
 
@@ -31,4 +31,4 @@ Loom 1.19.1 无法 `include(files(...))` 一个没有模块坐标的文件。这
 
 ## `~/Share` 测试包交付
 
-需要交付本机测试包时，先构建并核验目标 MC 的成品，再将 `build/libs` 内对应的正式 jar **保留完整版本和 `+mc<mc>` 文件名**复制到 `~/Share/`。四版同时交付时分别列出，不混用、不发开发包或源码包。交付时注明来自哪个提交、支持的 MC、依赖及是否已进游戏实测；构建通过不等于实机验收。
+需要交付本机测试包时，先构建并核验目标 MC 的成品，再将 `build/libs` 内对应的正式 jar **保留完整文件名（`TSLmod-<版本>-<mc>.jar`）**复制到 `~/Share/`。四版同时交付时分别列出，不混用、不发开发包或源码包。交付时注明来自哪个提交、支持的 MC、依赖及是否已进游戏实测；构建通过不等于实机验收。

@@ -19,8 +19,11 @@ val target = if (mc == "1.21.11") 21 else 25
 kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.fromTarget("$target"))
 tasks.withType<JavaCompile>().configureEach { options.release = target }
 
-base.archivesName = "tslmod-fabric"
+base.archivesName = "TSLmod"
 version = "${rootProject.version}+mc$mc"
+tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEach {
+    archiveVersion.set("${rootProject.version}-$mc")
+}
 loom {
     uncompressNestedJars.set(false)
     splitEnvironmentSourceSets()

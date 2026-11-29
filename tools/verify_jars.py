@@ -17,7 +17,7 @@ def check(condition, message):
 def verify(mc, version, road_version, repo, libs):
     artifact_version = f"{version}+mc{mc}"
     libs_dir = Path(f"mod/versions/{mc}/build/libs")
-    output = libs_dir / f"tslmod-fabric-{artifact_version}.jar"
+    output = libs_dir / f"TSLmod-{version}-{mc}.jar"
     road_name = f"yuiroad-fabric-{road_version}+mc{mc}.jar"
     nested = f"META-INF/jars/{road_name}"
     check(output.is_file() and output.stat().st_size, f"缺少成品：{output}")

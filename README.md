@@ -11,7 +11,7 @@ TSL 服务器官方 Fabric 客户端主模组。`0.1.0` 内置对应 Minecraft �
 | 26.2 | 25+ | `0.161.0+26.2` |
 | 26.3 | 25+ | `0.165.0+26.3` |
 
-使用 Fabric Loader **0.19.5 或更新**，在客户端 `mods/` 安装匹配游戏版本的 Fabric API、Fabric Language Kotlin **1.14.2+kotlin.2.4.21 或更新**，再放入一个 `tslmod-fabric-0.1.0+mc<游戏版本>.jar`。不要同时放入四个版本。
+使用 Fabric Loader **0.19.5 或更新**，在客户端 `mods/` 安装匹配游戏版本的 Fabric API、Fabric Language Kotlin **1.14.2+kotlin.2.4.21 或更新**，再放入一个 `TSLmod-0.1.0-<游戏版本>.jar`。不要同时放入四个版本。
 
 ## 构建与本机联调
 

@@ -22,7 +22,7 @@ class TslModConfigTest {
 
     @Test
     fun `saved configuration can be read back`() {
-        val config = TslModConfig(2)
+        val config = TslModConfig(2, chatTabsEnabled = false, showUnreadBadge = false)
         config.save(file)
         assertEquals(config, TslModConfig.load(file))
     }
@@ -37,6 +37,20 @@ class TslModConfigTest {
         for (input in listOf("{", "null", "[]", """{"schemaVersion":"bad"}""")) {
             checkFallback(input)
         }
+    }
+
+    @Test
+    fun `legacy config enables both flags without rewriting`() {
+        val input = """{"schemaVersion":2}"""
+        Files.writeString(file, input)
+        assertEquals(TslModConfig(2, true, true), TslModConfig.load(file))
+        assertEquals(input, Files.readString(file))
+    }
+
+    @Test
+    fun `flags are independent and must be booleans`() {
+        Files.writeString(file, """{"chatTabsEnabled":false,"showUnreadBadge":"false"}""")
+        assertEquals(TslModConfig(1, false, true), TslModConfig.load(file))
     }
 
     private fun checkFallback(input: String) {

@@ -11,7 +11,11 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 
 /** Shared configuration; loading an existing file never rewrites it. */
-data class TslModConfig(val schemaVersion: Int = 1) {
+data class TslModConfig(
+    val schemaVersion: Int = 1,
+    val chatTabsEnabled: Boolean = true,
+    val showUnreadBadge: Boolean = true,
+) {
     fun save(file: Path) {
         Files.writeString(file, gson.toJson(this) + "\n")
     }
@@ -39,9 +43,15 @@ data class TslModConfig(val schemaVersion: Int = 1) {
                 return defaults
             }
             if (!root.isJsonObject) return defaults
-            val version = root.asJsonObject["schemaVersion"] ?: return defaults
-            if (!version.isJsonPrimitive || !version.asJsonPrimitive.isNumber) return defaults
-            return version.asString.toIntOrNull()?.takeIf { it > 0 }?.let(::TslModConfig) ?: defaults
+            val obj = root.asJsonObject
+            val version = obj["schemaVersion"]?.let {
+                if (!it.isJsonPrimitive || !it.asJsonPrimitive.isNumber) return defaults
+                it.asString.toIntOrNull()?.takeIf { n -> n > 0 } ?: return defaults
+            } ?: defaults.schemaVersion
+            fun flag(key: String, fallback: Boolean) = obj[key]?.takeIf {
+                it.isJsonPrimitive && it.asJsonPrimitive.isBoolean
+            }?.asBoolean ?: fallback
+            return TslModConfig(version, flag("chatTabsEnabled", defaults.chatTabsEnabled), flag("showUnreadBadge", defaults.showUnreadBadge))
         }
     }
 }

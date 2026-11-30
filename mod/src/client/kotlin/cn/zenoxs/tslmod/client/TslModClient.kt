@@ -22,6 +22,10 @@ object TslModClient : ClientModInitializer {
             logger.warn("无法读取或创建配置 {}，使用默认值", file, e)
             TslModConfig()
         }
+        if (config.chatTabsEnabled) {
+            ChatTabs.install(version)
+            ChatTabUi.install()
+        }
         logger.info("TSLmod {} 已启动", version)
     }
 }

@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "cn.zenoxs.tslmod.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ChatScreenAccessor",
+    "CommandSuggestionsAccessor",
+    "ChatScreenTabRouteMixin",
+    "ChatComponentTabMixin",
+    "ChatComponentTabAccessor"
+  ],
+  "injectors": {"defaultRequire": 1}
+}

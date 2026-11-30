@@ -1,0 +1,210 @@
+package cn.zenoxs.tslmod.client
+
+import cn.zenoxs.tslmod.client.mixin.ChatComponentTabAccessor
+import com.google.gson.JsonParser
+import com.mojang.serialization.JsonOps
+import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.components.ChatComponent
+import net.minecraft.network.chat.Component
+import net.minecraft.network.chat.ComponentSerialization
+import net.minecraft.resources.RegistryOps
+//? if >=26.1 {
+import net.minecraft.client.multiplayer.chat.GuiMessage
+import net.minecraft.client.multiplayer.chat.GuiMessageSource
+import net.minecraft.client.multiplayer.chat.GuiMessageTag
+//?} else {
+/*import net.minecraft.client.GuiMessage
+import net.minecraft.client.GuiMessageTag
+*///?}
+
+/**
+ * 频道分栏的显示层：选中频道的协议行放进一个独立的原版 [ChatComponent]（下称分栏实例），
+ * 聊天框打开时由 ChatScreenTabRouteMixin 把绘制、点击、悬停、滚动改接到它。
+ *
+ * - `all` 页签、状态未就绪、聊天框关闭（HUD）时一律是原版 ChatComponent，本类不改原版内容。
+ * - 分栏实例不经过 ChatListener / addMessage：不写 [CHAT] 日志、不触发旁白、不回灌原版聊天。
+ * - 只在客户端主线程调用。
+ */
+object ChatTabView {
+    const val ALL = "all"
+
+    /** 与原版 ChatComponent.MAX_CHAT_HISTORY 一致。 */
+    private const val MAX_MESSAGES = 100
+    private const val CACHE_SIZE = 1024
+
+    private data class Entry(val id: String, val json: String)
+
+    private var tab: ChatComponent? = null
+    private var shownTab: String? = null
+    private val shown = ArrayDeque<Entry>()
+    private val decoded = object : LinkedHashMap<String, Pair<String, Component>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, Component>>) =
+            size > CACHE_SIZE
+    }
+
+    /** 丢弃分栏实例与解码缓存；下次 [refresh] / 打开聊天框时按当前状态重建。 */
+    @JvmStatic
+    fun reset() {
+        tab = null
+        shownTab = null
+        shown.clear()
+        decoded.clear()
+    }
+
+    /** 收到频道包或选中页签变化后由父模块调用。只追加新行时保留滚动位置，否则整体重建。 */
+    @JvmStatic
+    fun refresh() {
+        val state = ChatTabs.state
+        val id = state.selected
+        if (!state.ready || id == ALL) {
+            clear()
+            return
+        }
+        val lines = state.lines(id)
+        val window = if (lines.size > MAX_MESSAGES) lines.subList(lines.size - MAX_MESSAGES, lines.size) else lines
+        val entries = window.map { Entry(it.messageId, it.componentJson) }
+        val chat = tab ?: ChatComponent(Minecraft.getInstance()).also { tab = it }
+        syncFilter(chat)
+        val from = if (id == shownTab) appendFrom(shown, entries) else -1
+        if (from < 0) {
+            rebuild(chat, id, entries)
+        } else {
+            for (i in from until entries.size) add(chat, entries[i])
+        }
+    }
+
+    /** ChatScreen 取聊天组件时调用：聊天框打开且选中具体频道才返回分栏实例。 */
+    @JvmStatic
+    fun route(vanilla: ChatComponent): ChatComponent {
+        val state = ChatTabs.state
+        val id = state.selected
+        if (!state.ready || id == ALL || !ChatTabs.chatOpen()) return vanilla
+        if (id != shownTab) refresh()
+        val chat = tab
+        if (chat == null || id != shownTab) return vanilla
+        syncFilter(chat)
+        return chat
+    }
+
+    @JvmStatic
+    fun onChatClosed() {
+        tab?.resetChatScroll()
+    }
+
+    @JvmStatic
+    fun onRescale(source: ChatComponent) {
+        val chat = tab ?: return
+        if (source !== chat) chat.rescaleChat()
+    }
+
+    /**
+     * 新窗口能否接在已显示内容之后：返回第一条新条目的下标，需要整体重建时返回 -1。
+     * 要求新窗口开头与已显示内容的末尾逐条相同（旧行从前端滑出是允许的）。
+     */
+    internal fun <T> appendFrom(shown: List<T>, entries: List<T>): Int {
+        if (shown.isEmpty()) return if (entries.isEmpty()) 0 else -1
+        val last = entries.lastIndexOf(shown.last())
+        val offset = shown.size - 1 - last
+        if (last < 0 || last >= shown.size) return -1
+        if (offset > 0 && entries.size < MAX_MESSAGES) return -1 // A history refresh removed rows, not a full sliding window.
+        for (i in 0..last) if (entries[i] != shown[offset + i]) return -1
+        return last + 1
+    }
+
+    private fun clear() {
+        val chat = tab ?: return
+        if (shownTab == null) return
+        (chat as ChatComponentTabAccessor).`tslmod$allMessages`().clear()
+        shown.clear()
+        shownTab = null
+        chat.rescaleChat()
+    }
+
+    private fun rebuild(chat: ChatComponent, id: String, entries: List<Entry>) {
+        val access = chat as ChatComponentTabAccessor
+        val scroll = if (id == shownTab) access.`tslmod$scrollPos`() else 0
+        access.`tslmod$allMessages`().clear()
+        shown.clear()
+        for (entry in entries) {
+            access.`tslmod$addMessageToQueue`(message(entry))
+            shown.addLast(entry)
+        }
+        shownTab = id
+        // 原版 rescaleChat = 滚回底部 + 按当前宽度与可见过滤器重排显示行
+        chat.rescaleChat()
+        if (scroll > 0) chat.scrollChat(scroll)
+    }
+
+    /** 同原版 addMessage，但不写日志：可见才进显示队列，聊天框打开且已上翻时原版会自动保持视口。 */
+    private fun add(chat: ChatComponent, entry: Entry) {
+        val access = chat as ChatComponentTabAccessor
+        val message = message(entry)
+        if (visible(access, message)) access.`tslmod$addMessageToDisplayQueue`(message)
+        access.`tslmod$addMessageToQueue`(message)
+        shown.addLast(entry)
+        while (shown.size > MAX_MESSAGES) shown.removeFirst()
+    }
+
+    /** 外观与原版服务端系统消息一致（ChatListener 收到系统消息时用的来源与标签）。 */
+    private fun message(entry: Entry): GuiMessage {
+        val content = component(entry)
+        //? if >=26.1 {
+        return GuiMessage(guiTicks(), content, null, GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.systemSinglePlayer())
+        //?} else {
+        /*val tag = if (Minecraft.getInstance().isSingleplayer) GuiMessageTag.systemSinglePlayer() else GuiMessageTag.system()
+        return GuiMessage(guiTicks(), content, null, tag)
+        *///?}
+    }
+
+    private fun component(entry: Entry): Component {
+        decoded[entry.id]?.let { (json, component) -> if (json == entry.json) return component }
+        val component = decode(entry.json)
+        decoded[entry.id] = entry.json to component
+        return component
+    }
+
+    /** 用当前连接的注册表解码，与原版收包时的 registry-aware ComponentSerialization.CODEC 相同。 */
+    private fun decode(json: String): Component = try {
+        val element = JsonParser.parseString(json)
+        val registries = Minecraft.getInstance().connection?.registryAccess()
+        val result = if (registries != null) {
+            ComponentSerialization.CODEC.parse(RegistryOps.create(JsonOps.INSTANCE, registries), element)
+        } else {
+            ComponentSerialization.CODEC.parse(JsonOps.INSTANCE, element)
+        }
+        result.result().orElseGet { Component.literal("[频道消息无法显示，请查看全部]") }
+    } catch (_: RuntimeException) {
+        Component.literal("[频道消息无法显示，请查看全部]")
+    }
+
+    /** 26.x 聊天受限时原版按来源过滤可见消息，分栏沿用原版当前的过滤器。 */
+    private fun syncFilter(chat: ChatComponent) {
+        //? if >=26.1 {
+        val filter = (vanillaChat() as ChatComponentTabAccessor).`tslmod$visibleMessageFilter`()
+        if ((chat as ChatComponentTabAccessor).`tslmod$visibleMessageFilter`() !== filter) {
+            chat.setVisibleMessageFilter(filter)
+        }
+        //?}
+    }
+
+    private fun visible(access: ChatComponentTabAccessor, message: GuiMessage): Boolean =
+        //? if >=26.1 {
+        access.`tslmod$visibleMessageFilter`().test(message)
+        //?} else {
+        /*true
+        *///?}
+
+    private fun vanillaChat(): ChatComponent =
+        //? if >=26.2 {
+        Minecraft.getInstance().gui.hud.chat
+        //?} else {
+        /*Minecraft.getInstance().gui.chat
+        *///?}
+
+    private fun guiTicks(): Int =
+        //? if >=26.2 {
+        Minecraft.getInstance().gui.hud.guiTicks
+        //?} else {
+        /*Minecraft.getInstance().gui.guiTicks
+        *///?}
+}

@@ -101,9 +101,14 @@ class ChatState {
         markSelectedRead()
     }
 
+    fun awaitSnapshot() {
+        ready = false
+        discardPartial()
+    }
+
     fun reset() {
-        discardPartial(); visible.clear(); channels = emptyList()
-        ready = false; selected = "all"; activeChannel = "global"; pmTarget = null; recentPeer = null
+        awaitSnapshot(); visible.clear(); channels = emptyList()
+        selected = "all"; activeChannel = "global"; pmTarget = null; recentPeer = null
     }
 
     private companion object { const val LIMIT = 100 }

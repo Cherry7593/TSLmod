@@ -2,8 +2,7 @@
 """从仓库根目录运行；第三个参数是用于字节比对的 YuiRoad 仓库。"""
 import io
 import json
-from pathlib import Path
-import subprocess
+from pathlib import Path, PureWindowsPath
 import sys
 import tomllib
 from zipfile import ZipFile
@@ -14,6 +13,40 @@ def check(condition, message):
         raise ValueError(message)
 
 
+def archive_files(jar, label):
+    names = set()
+    files = set()
+    for entry in jar.infolist():
+        name = entry.orig_filename
+        path = name.removesuffix("/")
+        check(name == entry.filename and "\\" not in name and not PureWindowsPath(name).drive
+              and all(part not in ("", ".", "..") for part in path.split("/")),
+              f"{label}: 非规范归档路径 {name!r}")
+        check(path not in names, f"{label}: 重复条目 {name!r}")
+        names.add(path)
+        if not entry.is_dir():
+            files.add(name)
+    return files
+
+
+def read_manifest(jar, label):
+    files = archive_files(jar, label)
+    check("fabric.mod.json" in files, f"{label}: 缺少 fabric.mod.json")
+    raw = jar.read("fabric.mod.json")
+    check(b"${" not in raw, f"{label}: 模板未完全展开")
+    meta = json.loads(raw)
+    check(isinstance(meta, dict) and isinstance(meta.get("jars"), list), f"{label}: jars 声明有误")
+    declared = set()
+    for item in meta["jars"]:
+        path = item.get("file") if isinstance(item, dict) else None
+        check(isinstance(path, str) and path in files, f"{label}: 内嵌文件不存在 {path!r}")
+        check(path not in declared, f"{label}: 重复声明 {path!r}")
+        declared.add(path)
+    embedded = {name for name in files if name.startswith("META-INF/jars/") and name.endswith(".jar")}
+    check(embedded <= declared, f"{label}: 未声明的内嵌包 {sorted(embedded - declared)}")
+    return meta, declared
+
+
 def verify(mc, version, road_version, repo, libs):
     artifact_version = f"{version}+mc{mc}"
     libs_dir = Path(f"mod/versions/{mc}/build/libs")
@@ -21,12 +54,9 @@ def verify(mc, version, road_version, repo, libs):
     road_name = f"yuiroad-fabric-{road_version}+mc{mc}.jar"
     nested = f"META-INF/jars/{road_name}"
     check(output.is_file() and output.stat().st_size, f"缺少成品：{output}")
-    entries = subprocess.check_output(["jar", "tf", output], text=True).splitlines()
-    check(entries.count(nested) == 1, f"{output}: 找不到唯一的 {nested}")
     with ZipFile(output) as jar:
-        raw = jar.read("fabric.mod.json")
-        meta = json.loads(raw)
-        check(b"${" not in raw, f"{output}: 模板未完全展开")
+        meta, _ = read_manifest(jar, output)
+        check(meta.get("environment") == "client", f"{output}: environment 必须为 client")
         check((meta["id"], meta["version"]) == ("tslmod", artifact_version), f"{output}: id/version 有误")
         check(meta["depends"] == {
             "fabricloader": ">=" + libs["fabric-loader"],
@@ -38,12 +68,15 @@ def verify(mc, version, road_version, repo, libs):
         road = jar.read(nested)
     check(road == (repo / libs_dir / road_name).read_bytes(), f"{output}: 内嵌包与原件不同")
     with ZipFile(io.BytesIO(road)) as jar:
-        inner = json.loads(jar.read("fabric.mod.json"))
+        inner, declared = read_manifest(jar, road_name)
+        check(inner.get("environment", "*") in ("client", "*"), f"{road_name}: 不支持客户端")
         check((inner["id"], inner["version"], inner["depends"]["minecraft"]) ==
               ("yuiroad", f"{road_version}+mc{mc}", mc), f"{output}: YuiRoad 版本不匹配")
         protocol = f"META-INF/jars/protocol-{road_version}.jar"
-        check(protocol in jar.namelist() and {"file": protocol} in inner["jars"],
-              f"{output}: 缺少 protocol 文件或声明")
+        check(protocol in declared, f"{road_name}: 缺少 protocol 声明")
+        with ZipFile(io.BytesIO(jar.read(protocol))) as protocol_jar:
+            check(archive_files(protocol_jar, protocol), f"{protocol}: 空归档")
+            check(protocol_jar.testzip() is None, f"{protocol}: 文件内容损坏")
     print(f"通过：{output}")
 
 

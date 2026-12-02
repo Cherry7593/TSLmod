@@ -13,28 +13,33 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 /** Shared configuration; loading an existing file never rewrites it. */
 data class TslModConfig(val schemaVersion: Int = 1) {
     fun save(file: Path) {
-        Files.writeString(file, gson.toJson(this) + "\n")
+        Files.writeString(file, jsonLine())
     }
+
+    private fun jsonLine() = gson.toJson(this) + "\n"
 
     companion object {
         private val gson = GsonBuilder().setPrettyPrinting().create()
 
-        fun load(file: Path): TslModConfig {
+        fun load(file: Path): TslModConfig = try {
+            readExisting(file)
+        } catch (_: NoSuchFileException) {
+            file.parent?.let { Files.createDirectories(it) }
             val defaults = TslModConfig()
-            val text = try {
-                Files.readString(file)
+            try {
+                Files.writeString(file, defaults.jsonLine(), CREATE_NEW)
+                defaults
+            } catch (_: FileAlreadyExistsException) {
+                readExisting(file)
+            }
+        }
+
+        private fun readExisting(file: Path): TslModConfig {
+            val defaults = TslModConfig()
+            val root = try {
+                JsonParser.parseString(Files.readString(file))
             } catch (_: MalformedInputException) {
                 return defaults
-            } catch (_: NoSuchFileException) {
-                try {
-                    Files.writeString(file, gson.toJson(defaults) + "\n", CREATE_NEW)
-                    return defaults
-                } catch (_: FileAlreadyExistsException) {
-                    Files.readString(file)
-                }
-            }
-            val root = try {
-                JsonParser.parseString(text)
             } catch (_: JsonParseException) {
                 return defaults
             }

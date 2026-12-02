@@ -9,13 +9,10 @@ plugins {
 }
 
 val mc = sc.current.version
-val fabricApi = mapOf(
-    "1.21.11" to "0.141.6+1.21.11",
-    "26.1.2" to "0.155.3+26.1.2",
-    "26.2" to "0.161.0+26.2",
-    "26.3" to "0.165.0+26.3",
-).getValue(mc)
-val target = if (mc == "1.21.11") 21 else 25
+val targetRow = rootProject.file("gradle/minecraft-targets.tsv").readLines()
+    .map { it.split('\t') }.single { it.first() == mc }
+val target = targetRow[1].toInt()
+val fabricApi = targetRow[2]
 kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.fromTarget("$target"))
 tasks.withType<JavaCompile>().configureEach { options.release = target }
 

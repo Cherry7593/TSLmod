@@ -41,7 +41,7 @@ class VerifyTest(unittest.TestCase):
                           jars=[{'file': self.protocol}, {'file': self.other}])
         self.payload = archive([('protocol.properties', b'payload')])
 
-    def run_check(self, *, protocol=None, inner_extra=(), outer_extra=(), original=None):
+    def run_check(self, *, java=25, protocol=None, inner_extra=(), outer_extra=(), original=None):
         road = archive([('fabric.mod.json', json.dumps(self.inner)),
                         (self.protocol, self.payload if protocol is None else protocol),
                         (self.other, self.payload), *inner_extra])
@@ -51,11 +51,17 @@ class VerifyTest(unittest.TestCase):
         (self.dir / 'TSLmod-0.1.0-26.3.jar').write_bytes(archive([
             ('fabric.mod.json', json.dumps(self.outer)), (self.road_path, road), *outer_extra]))
         with contextlib.redirect_stdout(io.StringIO()):
-            verify(self.mc, '0.1.0', '2.0.1', Path('upstream'), self.libs)
+            verify(self.mc, java, '0.1.0', '2.0.1', Path('upstream'), self.libs)
 
     def test_offline_with_additional_upstream_dependency(self):
         with patch.dict(os.environ, PATH=''):
             self.run_check()
+
+    def test_uses_java_target_from_matrix(self):
+        with self.assertRaisesRegex(ValueError, 'depends'):
+            self.run_check(java=21)
+        with patch.dict(self.outer['depends'], java='>=21'):
+            self.run_check(java=21)
 
     def test_rejects_wrong_environment_and_identity(self):
         for meta, key, value in ((self.outer, 'environment', '*'), (self.inner, 'id', 'other'),

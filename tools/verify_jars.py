@@ -47,7 +47,7 @@ def read_manifest(jar, label):
     return meta, declared
 
 
-def verify(mc, version, road_version, repo, libs):
+def verify(mc, java, version, road_version, repo, libs):
     artifact_version = f"{version}+mc{mc}"
     libs_dir = Path(f"mod/versions/{mc}/build/libs")
     output = libs_dir / f"TSLmod-{version}-{mc}.jar"
@@ -62,7 +62,7 @@ def verify(mc, version, road_version, repo, libs):
             "fabricloader": ">=" + libs["fabric-loader"],
             "fabric-language-kotlin": ">=" + libs["fabric-kotlin"],
             "fabric-api": "*", "minecraft": mc,
-            "java": ">=21" if mc == "1.21.11" else ">=25",
+            "java": f">={java}",
         }, f"{output}: depends 有误")
         check(meta["jars"] == [{"file": nested}], f"{output}: jars 声明有误")
         road = jar.read(nested)
@@ -84,5 +84,8 @@ if __name__ == "__main__":
     version, road_version, repo = sys.argv[1:]
     with Path("gradle/libs.versions.toml").open("rb") as catalog:
         libs = tomllib.load(catalog)["versions"]
-    for mc in ("1.21.11", "26.1.2", "26.2", "26.3"):
-        verify(mc, version, road_version, Path(repo), libs)
+    targets = Path("gradle/minecraft-targets.tsv").read_text(encoding="utf-8").splitlines()
+    check(targets, "缺少 Minecraft 构建目标")
+    for row in targets:
+        mc, java, _ = row.split("\t")
+        verify(mc, java, version, road_version, Path(repo), libs)

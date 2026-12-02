@@ -57,6 +57,19 @@ def verify(mc, java, version, road_version, repo, libs):
     with ZipFile(output) as jar:
         meta, _ = read_manifest(jar, output)
         check(meta.get("environment") == "client", f"{output}: environment 必须为 client")
+        entries = meta.get("entrypoints")
+        clients = entries.get("client") if isinstance(entries, dict) else None
+        check(isinstance(clients, list) and clients, f"{output}: 缺少客户端入口声明")
+        for client in clients:
+            check(isinstance(client, dict) and client.get("adapter") == "kotlin"
+                  and isinstance(client.get("value"), str), f"{output}: Kotlin 客户端入口声明有误")
+            entry_class = client["value"].replace(".", "/") + ".class"
+            check(entry_class in jar.namelist(), f"{output}: 缺少客户端入口类 {entry_class}")
+            with jar.open(entry_class) as entry:
+                header = entry.read(8)
+            check(len(header) == 8 and header[:4] == b"\xca\xfe\xba\xbe"
+                  and 45 <= int.from_bytes(header[6:8], "big") <= 44 + int(java),
+                  f"{output}: 入口类不是 Java {java} 可用的 class 版本")
         check((meta["id"], meta["version"]) == ("tslmod", artifact_version), f"{output}: id/version 有误")
         check(meta["depends"] == {
             "fabricloader": ">=" + libs["fabric-loader"],

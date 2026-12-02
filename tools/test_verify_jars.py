@@ -33,7 +33,10 @@ class VerifyTest(unittest.TestCase):
         self.road_path = 'META-INF/jars/' + self.road_name
         self.protocol = 'META-INF/jars/protocol-2.0.1.jar'
         self.other = 'META-INF/jars/extra.jar'
+        self.client = 'cn.zenoxs.tslmod.client.TslModClient'
+        self.client_class = self.client.replace('.', '/') + '.class'
         self.outer = dict(schemaVersion=1, id='tslmod', version='0.1.0+mc26.3', environment='client',
+                          entrypoints={'client': [{'adapter': 'kotlin', 'value': self.client}]},
                           depends={'fabricloader': '>=1', 'fabric-language-kotlin': '>=2',
                                    'fabric-api': '*', 'minecraft': self.mc, 'java': '>=25'},
                           jars=[{'file': self.road_path}])
@@ -41,21 +44,34 @@ class VerifyTest(unittest.TestCase):
                           jars=[{'file': self.protocol}, {'file': self.other}])
         self.payload = archive([('protocol.properties', b'payload')])
 
-    def run_check(self, *, java=25, protocol=None, inner_extra=(), outer_extra=(), original=None):
+    def run_check(self, *, java=25, protocol=None, inner_extra=(), outer_extra=(), original=None,
+                  client_header=bytes.fromhex('cafebabe 0000 0041')):  # Java 21
         road = archive([('fabric.mod.json', json.dumps(self.inner)),
                         (self.protocol, self.payload if protocol is None else protocol),
                         (self.other, self.payload), *inner_extra])
         for root in (Path('.'), Path('upstream')):
             (root / self.dir).mkdir(parents=True, exist_ok=True)
         (Path('upstream') / self.dir / self.road_name).write_bytes(road if original is None else original)
-        (self.dir / 'TSLmod-0.1.0-26.3.jar').write_bytes(archive([
-            ('fabric.mod.json', json.dumps(self.outer)), (self.road_path, road), *outer_extra]))
+        entries = [('fabric.mod.json', json.dumps(self.outer)), (self.road_path, road), *outer_extra]
+        if client_header is not None:
+            entries.append((self.client_class, client_header))
+        (self.dir / 'TSLmod-0.1.0-26.3.jar').write_bytes(archive(entries))
         with contextlib.redirect_stdout(io.StringIO()):
             verify(self.mc, java, '0.1.0', '2.0.1', Path('upstream'), self.libs)
 
     def test_offline_with_additional_upstream_dependency(self):
         with patch.dict(os.environ, PATH=''):
             self.run_check()
+
+    def test_requires_packaged_kotlin_client_entrypoint(self):
+        for entries in ({}, {'client': []}, {'client': [{'adapter': 'java', 'value': self.client}]}):
+            with self.subTest(entries=entries), patch.dict(self.outer, entrypoints=entries), self.assertRaisesRegex(ValueError, '入口'):
+                self.run_check()
+        with self.assertRaisesRegex(ValueError, '缺少客户端入口类'):
+            self.run_check(client_header=None)
+        for header in (b'', b'notclass', bytes.fromhex('cafebabe 0000 0046')):  # 高于 Java 25
+            with self.subTest(header=header), self.assertRaisesRegex(ValueError, 'class 版本'):
+                self.run_check(client_header=header)
 
     def test_uses_java_target_from_matrix(self):
         with self.assertRaisesRegex(ValueError, 'depends'):

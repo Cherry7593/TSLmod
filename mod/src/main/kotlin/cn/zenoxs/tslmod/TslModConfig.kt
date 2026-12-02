@@ -1,8 +1,10 @@
 package cn.zenoxs.tslmod
 
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import java.nio.charset.MalformedInputException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -25,28 +27,22 @@ data class TslModConfig(val schemaVersion: Int = 1) {
             readExisting(file)
         } catch (_: NoSuchFileException) {
             file.parent?.let { Files.createDirectories(it) }
-            val defaults = TslModConfig()
             try {
-                Files.writeString(file, defaults.jsonLine(), CREATE_NEW)
-                defaults
+                TslModConfig().also { Files.writeString(file, it.jsonLine(), CREATE_NEW) }
             } catch (_: FileAlreadyExistsException) {
                 readExisting(file)
             }
         }
 
-        private fun readExisting(file: Path): TslModConfig {
-            val defaults = TslModConfig()
-            val root = try {
-                JsonParser.parseString(Files.readString(file))
-            } catch (_: MalformedInputException) {
-                return defaults
-            } catch (_: JsonParseException) {
-                return defaults
-            }
-            if (!root.isJsonObject) return defaults
-            val version = root.asJsonObject["schemaVersion"] ?: return defaults
-            if (!version.isJsonPrimitive || !version.asJsonPrimitive.isNumber) return defaults
-            return version.asString.toIntOrNull()?.takeIf { it > 0 }?.let(::TslModConfig) ?: defaults
+        private fun readExisting(file: Path): TslModConfig = try {
+            val root = JsonParser.parseString(Files.readString(file)) as? JsonObject
+            val token = root?.get("schemaVersion") as? JsonPrimitive
+            val version = if (token?.isNumber == true) token.asString.toIntOrNull() else null
+            if (version != null && version > 0) TslModConfig(version) else TslModConfig()
+        } catch (_: MalformedInputException) {
+            TslModConfig()
+        } catch (_: JsonParseException) {
+            TslModConfig()
         }
     }
 }

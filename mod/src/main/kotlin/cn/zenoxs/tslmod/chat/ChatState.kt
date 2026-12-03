@@ -8,7 +8,7 @@ class ChatState {
         private set
     var selected = "all"
         private set
-    var activeChannel = "global"
+    var activeChannel = "" // No speaking channel until a complete server snapshot.
         private set
     var pmTarget: String? = null
         private set
@@ -43,7 +43,11 @@ class ChatState {
         return null
     }
 
-    private var pendingState: Packet.State? = null
+    private class Snapshot(val active: String, val target: String?) {
+        val rows = linkedMapOf<String, Channel>()
+        var size = 0
+    }
+    private var pendingState: Snapshot? = null
     private data class Entry(val line: ChatLine, val live: Boolean, var unread: Boolean)
     private val visible = mutableMapOf<String, LinkedHashMap<String, Entry>>()
     private val pendingHistory = mutableMapOf<String, LinkedHashMap<String, ChatLine>>()
@@ -61,21 +65,22 @@ class ChatState {
     private fun subscribed(id: String) = ready && channels.any { it.id == id && !it.muted }
 
     private fun acceptState(p: Packet.State) {
-        val previous = pendingState
-        pendingState = null // A mismatched continuation aborts the assembly, not the published state.
-        val rows = if (p.first) p.channels else {
-            if (previous == null || previous.activeChannel != p.activeChannel || previous.pmTarget != p.pmTarget) return
-            previous.channels + p.channels
+        val batch = if (p.first) Snapshot(p.activeChannel, p.pmTarget) else pendingState ?: return
+        pendingState = null // A mismatched or invalid continuation aborts only the unpublished batch.
+        if (batch.active != p.activeChannel || batch.target != p.pmTarget) return
+        for (ch in p.channels) {
+            // Bound fragmented metadata, even if last never arrives; no channel-name or four-row limit.
+            batch.size += 64 + ch.id.length + ch.label.length + ch.color.length
+            if (batch.size > SNAPSHOT_BUDGET || batch.rows.put(ch.id, ch) != null) return
         }
-        if (rows.size > 4 || rows.distinctBy(Channel::id).size != rows.size) return
-        if (!p.last) { pendingState = p.copy(channels = rows.toList()); return }
+        if (!p.last) { pendingState = batch; return }
 
-        channels = rows.toList(); activeChannel = p.activeChannel; pmTarget = p.pmTarget; ready = true
+        channels = batch.rows.values.toList(); activeChannel = p.activeChannel; pmTarget = p.pmTarget; ready = true
         val confirmed = pmTarget?.let { "pm:$it" } ?: activeChannel
-        if (confirmed.equals(pendingSwitch, true)) pendingSwitch = null
-        val allowed = channels.mapTo(mutableSetOf(), Channel::id)
+        val allowed = batch.rows.keys
+        if (confirmed.equals(pendingSwitch, true) || pendingSwitch?.substringBefore(':') !in allowed) pendingSwitch = null
         visible.keys.retainAll(allowed)
-        pendingHistory.keys.removeIf { !subscribed(it) }
+        pendingHistory.keys.removeIf { batch.rows[it]?.muted != false }
         if ("pm" !in allowed) { peers.clear(); contacts = emptyList(); pmUnread.clear(); clearRoster() }
         if (selected != "all" && selected.substringBefore(':') !in allowed) select("all")
     }
@@ -156,7 +161,7 @@ class ChatState {
         id == "all" -> 0
         id == "pm" -> pmUnread.values.sum()
         id.startsWith("pm:") -> pmUnread[id.substringAfter(':').lowercase()] ?: 0
-        else -> entries(id).count { it.unread }
+        else -> visible[id]?.values?.count { it.unread } ?: 0
     }
 
     fun markSelectedRead() {
@@ -190,11 +195,12 @@ class ChatState {
     fun reset() {
         awaitSnapshot(); visible.clear(); channels = emptyList()
         peers.clear(); contacts = emptyList(); pmUnread.clear()
-        selected = "all"; activeChannel = "global"; pmTarget = null
+        selected = "all"; activeChannel = ""; pmTarget = null
     }
 
     private companion object {
         const val LIMIT = 100
+        const val SNAPSHOT_BUDGET = 1 shl 20 // Aggregate metadata units; see acceptState.
         const val ROSTER_LIMIT = 4096
     }
 }

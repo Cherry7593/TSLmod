@@ -36,6 +36,33 @@ class ChatCodecTest {
         assertNotNull(ChatCodec.decode(padded)); assertNull(ChatCodec.decode(padded + 32.toByte()))
     }
 
+    private fun message(id: String) = """{"v":1,"type":"message","channel":"$id",${row.drop(1)}"""
+    private fun history(id: String) = """{"v":1,"type":"history_batch","channel":"$id","messages":[$row],"first":1,"last":1}"""
+
+    @Test fun `custom channel IDs use the same wire format on every path`() {
+        for (id in listOf("trade", "party_1", "mini-game", "0", "9" + "a".repeat(23))) {
+            val snapshot = decode(state.replace("\"local\"", "\"$id\"")) as Packet.State
+            assertEquals(id, snapshot.activeChannel); assertEquals(id, snapshot.channels.single().id)
+            assertEquals(id, (decode(message(id)) as Packet.Message).channel)
+            assertEquals(id, (decode(history(id)) as Packet.History).channel)
+            assertEquals("""{"v":1,"type":"switch_channel","channel":"$id"}""", ChatCodec.switchChannel(id)!!.decodeToString())
+            assertEquals("""{"v":1,"type":"toggle_mute","channel":"$id","muted":true}""", ChatCodec.toggleMute(id, true)!!.decodeToString())
+            assertEquals("""{"v":1,"type":"request_history","channel":"$id","limit":30}""", ChatCodec.requestHistory(id)!!.decodeToString())
+            assertNull(ChatCodec.switchChannel(id, "Alex")); assertNull(decode(line.replace("\"pm\"", "\"$id\"")))
+        }
+        assertNull(decode(history("pm")))
+    }
+
+    @Test fun `invalid or virtual IDs are not wire channels in any field`() {
+        for (id in listOf("all", "pm:Alex", "GLOBAL", "", "a".repeat(25), " party", "a b", "a.b", "a/b", "_a", "-a", "聊天")) {
+            assertNull(decode(state.replace("\"activeChannel\":\"local\"", "\"activeChannel\":\"$id\"")), id)
+            assertNull(decode(state.replace("\"id\":\"local\"", "\"id\":\"$id\"")), id)
+            assertNull(decode(message(id)), id); assertNull(decode(history(id)), id)
+            assertNull(ChatCodec.switchChannel(id), id); assertNull(ChatCodec.toggleMute(id, false), id)
+            assertNull(ChatCodec.requestHistory(id), id)
+        }
+    }
+
     @Test fun `online packet uses actual booleans and an array of valid player names`() {
         val wire = """{"v":1,"type":"online_players","players":["Alex_1","0"],"first":true,"last":false}"""
         assertEquals(Packet.OnlinePlayers(listOf("Alex_1", "0"), true, false), decode(wire))

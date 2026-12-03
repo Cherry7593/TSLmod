@@ -24,7 +24,8 @@ sealed interface Packet {
 
 object ChatCodec {
     const val MAX_IN = 24576
-    private val ids = setOf("global", "local", "town", "pm")
+    private val channelId = Regex("[a-z0-9][a-z0-9_-]{0,23}")
+    private fun validChannel(id: String) = id != "all" && channelId.matches(id)
     private val player = Regex("[A-Za-z0-9_]{1,16}")
 
     fun validPlayer(name: String) = player.matches(name)
@@ -36,14 +37,14 @@ object ChatCodec {
     }
 
     fun switchChannel(id: String, target: String? = null): ByteArray? {
-        if (id !in ids || (id == "pm") != (target != null) || (target != null && !player.matches(target))) return null
+        if (!validChannel(id) || (id == "pm") != (target != null) || (target != null && !player.matches(target))) return null
         return request("switch_channel") { addProperty("channel", id); target?.let { addProperty("pmTarget", it) } }
     }
 
-    fun toggleMute(id: String, muted: Boolean): ByteArray? = if (id !in ids || id == "pm") null else
+    fun toggleMute(id: String, muted: Boolean): ByteArray? = if (!validChannel(id) || id == "pm") null else
         request("toggle_mute") { addProperty("channel", id); addProperty("muted", muted) }
 
-    fun requestHistory(id: String): ByteArray? = if (id !in ids || id == "pm") null else
+    fun requestHistory(id: String): ByteArray? = if (!validChannel(id) || id == "pm") null else
         request("request_history") { addProperty("channel", id); addProperty("limit", 30) }
 
     private fun request(type: String, fields: JsonObject.() -> Unit) = JsonObject().apply {
@@ -125,7 +126,7 @@ object ChatCodec {
     private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: invalid()
     private fun JsonObject.bool(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isBoolean }?.asBoolean ?: invalid()
     private fun JsonObject.number(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isNumber }?.asLong ?: invalid()
-    private fun JsonObject.id(key: String) = string(key).also { require(it in ids) }
+    private fun JsonObject.id(key: String) = string(key).also { require(validChannel(it)) }
     private fun JsonObject.player(key: String) = string(key).also { require(player.matches(it)) }
     private fun JsonObject.flag(key: String) = when (number(key)) { 0L -> false; 1L -> true; else -> invalid() }
     private fun JsonObject.rows(key: String) = (get(key) as? JsonArray ?: invalid()).map { it as? JsonObject ?: invalid() }

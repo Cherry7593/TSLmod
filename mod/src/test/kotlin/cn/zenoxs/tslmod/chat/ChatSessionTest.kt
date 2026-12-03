@@ -76,6 +76,20 @@ class ChatSessionTest {
         session.register(b, ::hello); assertEquals(2, hellos); assertEquals(3, viewResets)
     }
 
+    @Test fun `switching subservers forgets the previous custom catalog and its staged history`() {
+        val old = Any(); val next = Any()
+        fun catalog(vararg ids: String) = Packet.State(ids.first(), null, ids.map { Channel(it, it, "", false, true) }, true, true)
+        session.join(old, ::hello); receive(old, catalog("trade", "party_1")); state.select("trade")
+        receive(old, Packet.Message("party_1", line(1))); receive(old, Packet.History("trade", listOf(line(2)), true, false))
+        session.join(next, ::hello); receive(next, catalog("mini-game", "trade"))
+        receive(old, catalog("party_1")); receive(old, Packet.Message("trade", line(3)))
+        receive(next, Packet.History("trade", listOf(line(4)), false, true))
+        assertEquals(listOf("mini-game", "trade"), state.channels.map(Channel::id)); assertEquals("mini-game", state.activeChannel)
+        assertEquals("all", state.selected); assertTrue(state.lines("trade").isEmpty()); assertEquals(0, state.unread("party_1"))
+        state.select("mini-game"); receive(next, Packet.Message("trade", line(5)))
+        assertEquals(1, state.unread("trade")); assertEquals(listOf(line(5)), state.lines("trade"))
+    }
+
     @Test fun `late advertisement sends one hello and revocation hides tabs without erasing history`() {
         val c = Any()
         session.join(c) { false }; assertFalse(session.receivingFrom(c))

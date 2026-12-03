@@ -26,6 +26,37 @@ class ChatStateTest {
         assertEquals("town", s.activeChannel); assertNull(s.pmTarget); assertTrue(s.lines("town").isEmpty())
     }
 
+    @Test fun `custom channels retain server order and independent state across hot reloads`() {
+        val rows = listOf("trade", "party_1", "mini-game", "help", "pm", "lobby").map { ch(it) }
+        val start = Packet.State("lobby", null, rows.take(3), true, false)
+        s.accept(start); live("trade", 1); assertFalse(s.ready)
+        s.accept(start.copy(channels = rows.drop(3), first = false, last = true))
+        assertEquals(rows, s.channels); assertEquals("lobby", s.activeChannel)
+        live("trade", 2); live("party_1", 3); history("trade", true, true, 1, 2)
+        assertEquals(listOf("m1", "m2"), ids("trade")); assertEquals(1, s.unread("trade"))
+        s.select("trade"); assertEquals(0, s.unread("trade")); assertEquals(1, s.unread("party_1"))
+
+        history("trade", true, false, 4); history("party_1", true, false, 5)
+        val changed = listOf(ch("party_1", muted = true).copy(label = "队伍", color = "#123456", canSpeak = false), ch("help"))
+        val reload = Packet.State("help", null, changed, true, true)
+        s.accept(reload); assertEquals(changed, s.channels); assertEquals("all", s.selected)
+        live("trade", 6); live("party_1", 7); s.select("trade"); assertEquals("all", s.selected)
+        s.accept(start.copy(channels = rows, last = true))
+        history("trade", false, true, 8); history("party_1", false, true, 9)
+        assertTrue(ids("trade").isEmpty()); assertEquals(listOf("m3"), ids("party_1"))
+        assertEquals(1, s.unread("party_1")); assertEquals(0, s.unread("trade"))
+    }
+
+    @Test fun `incomplete oversized metadata does not replace the current catalog`() {
+        snapshot("trade")
+        val label = "x".repeat(16_384) // Each fragment fits the wire limit; the entire sequence need not.
+        repeat(100) { i ->
+            s.accept(Packet.State("lobby", null, listOf(ch("ch$i").copy(label = label)), i == 0, i == 99))
+        }
+        assertEquals(listOf("trade"), s.channels.map(Channel::id))
+        snapshot("lobby"); assertEquals(listOf("lobby"), s.channels.map(Channel::id))
+    }
+
     @Test fun `history is atomic per channel and merges overlapping live lines without unread replay`() {
         snapshot("local", "global", "town"); s.select("town")
         history("local", false, true, 0); history("local", true, false, 99); history("local", true, false, 1, 2)

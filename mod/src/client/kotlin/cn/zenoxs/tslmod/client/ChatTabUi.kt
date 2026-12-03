@@ -26,14 +26,14 @@ import net.minecraft.client.input.MouseButtonEvent
  *   压在同一位置，不启用。
  * - 只画在输入框与消息之间的空档（见 [ChatTabLayout]），不压原版消息；不做消息过滤。
  * - 输入以 `/` 开头、原版补全列表打开或有命令用法提示时整行隐藏，也不拦截任何点击/按键，补全照常工作。
- * - 最前面是虚拟的“全部”页签（`all`）；`pm:<名字>` 视图高亮在私聊页签上。
+ * - 最前面是虚拟的“综合”页签（`all`）；`pm:<名字>` 视图高亮在私聊页签上。
  * - 发往提示始终使用服务器已确认的目标；滚轮或 Alt + 方向键可切换页签。
  *
  * 全部通过 Fabric screen 事件挂接；读取原版私有字段用 [ChatScreenAccessor] / [CommandSuggestionsAccessor]。
  */
 object ChatTabUi {
 
-    /** ChatState 里的虚拟“全部”视图；不在 channels 里，不能静音。 */
+    /** ChatState 里的虚拟“综合”视图；不在 channels 里，不能静音。 */
     private const val ALL = "all"
     /** 私聊频道 id；`pm:<名字>` 是只看某个对象的私聊视图，高亮在私聊页签上。 */
     private const val PM = "pm"
@@ -105,7 +105,7 @@ object ChatTabUi {
         val canSpeak: Boolean,
         val unread: Int,
         val badge: String?,
-        /** “全部”页签不是真实频道：不能静音，也没有发言权限一说。 */
+        /** “综合”页签不是真实频道：不能静音，也没有发言权限一说。 */
         val isChannel: Boolean = true,
     )
 
@@ -142,7 +142,7 @@ object ChatTabUi {
         val showBadge = TslModClient.config.showUnreadBadge
         val viewing = state.selected
         val peerView = viewing.takeIf { it.startsWith("$PM:") }?.substringAfter(':')?.takeIf { it.isNotBlank() }
-        val all = Tab(ALL, "全部", TEXT, muted = false, canSpeak = true, unread = 0, badge = null, isChannel = false)
+        val all = Tab(ALL, "综合", TEXT, muted = false, canSpeak = true, unread = 0, badge = null, isChannel = false)
         val tabs = listOf(all) + channels.map { ch ->
             val unread = state.unread(ch.id)
             val label = if (ch.id == PM) "私聊" else ch.label.ifBlank { ch.id }

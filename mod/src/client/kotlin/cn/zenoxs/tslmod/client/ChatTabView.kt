@@ -172,9 +172,9 @@ object ChatTabView {
         } else {
             ComponentSerialization.CODEC.parse(JsonOps.INSTANCE, element)
         }
-        result.result().orElseGet { Component.literal("[频道消息无法显示，请查看全部]") }
+        result.result().orElseGet { Component.literal("[频道消息无法显示，请查看综合]") }
     } catch (_: RuntimeException) {
-        Component.literal("[频道消息无法显示，请查看全部]")
+        Component.literal("[频道消息无法显示，请查看综合]")
     }
 
     /** 26.x 聊天受限时原版按来源过滤可见消息，分栏沿用原版当前的过滤器。 */

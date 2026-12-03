@@ -27,14 +27,14 @@ class VerifyTest(unittest.TestCase):
         temp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(contextlib.chdir(temp))
         self.mc = '26.3'
-        self.libs = {'fabric-loader': '1', 'fabric-kotlin': '2'}
         self.dir = Path(f'mod/versions/{self.mc}/build/libs')
+        for root in (Path('.'), Path('upstream')):
+            (root / self.dir).mkdir(parents=True)
         self.road_name = 'yuiroad-fabric-2.0.1+mc26.3.jar'
         self.road_path = 'META-INF/jars/' + self.road_name
         self.protocol = 'META-INF/jars/protocol-2.0.1.jar'
         self.other = 'META-INF/jars/extra.jar'
         self.client = 'cn.zenoxs.tslmod.client.TslModClient'
-        self.client_class = self.client.replace('.', '/') + '.class'
         self.outer = dict(schemaVersion=1, id='tslmod', version='0.1.0+mc26.3', environment='client',
                           entrypoints={'client': [{'adapter': 'kotlin', 'value': self.client}]},
                           depends={'fabricloader': '>=1', 'fabric-language-kotlin': '>=2',
@@ -49,15 +49,13 @@ class VerifyTest(unittest.TestCase):
         road = archive([('fabric.mod.json', json.dumps(self.inner)),
                         (self.protocol, self.payload if protocol is None else protocol),
                         (self.other, self.payload), *inner_extra])
-        for root in (Path('.'), Path('upstream')):
-            (root / self.dir).mkdir(parents=True, exist_ok=True)
         (Path('upstream') / self.dir / self.road_name).write_bytes(road if original is None else original)
         entries = [('fabric.mod.json', json.dumps(self.outer)), (self.road_path, road), *outer_extra]
         if client_header is not None:
-            entries.append((self.client_class, client_header))
+            entries.append((self.client.replace('.', '/') + '.class', client_header))
         (self.dir / 'TSLmod-0.1.0-26.3.jar').write_bytes(archive(entries))
         with contextlib.redirect_stdout(io.StringIO()):
-            verify(self.mc, java, '0.1.0', '2.0.1', Path('upstream'), self.libs)
+            verify(self.mc, java, '0.1.0', '2.0.1', Path('upstream'), {'fabric-loader': '1', 'fabric-kotlin': '2'})
 
     def test_offline_with_additional_upstream_dependency(self):
         with patch.dict(os.environ, PATH=''):
@@ -69,7 +67,8 @@ class VerifyTest(unittest.TestCase):
                 self.run_check()
         with self.assertRaisesRegex(ValueError, '缺少客户端入口类'):
             self.run_check(client_header=None)
-        for header in (b'', b'notclass', bytes.fromhex('cafebabe 0000 0046')):  # 高于 Java 25
+        for header in (b'', b'notclass', bytes.fromhex('cafebabe 0000 2d'),  # 截断为 7 字节
+                       bytes.fromhex('cafebabe 0000 002c'), bytes.fromhex('cafebabe 0000 0046')):
             with self.subTest(header=header), self.assertRaisesRegex(ValueError, 'class 版本'):
                 self.run_check(client_header=header)
 
@@ -77,7 +76,10 @@ class VerifyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'depends'):
             self.run_check(java=21)
         with patch.dict(self.outer['depends'], java='>=21'):
-            self.run_check(java=21)
+            for major in (45, 65):  # 最老的 class 和 Java 21 的上限
+                self.run_check(java=21, client_header=bytes.fromhex('cafebabe 0000') + major.to_bytes(2, 'big'))
+            with self.assertRaisesRegex(ValueError, 'class 版本'):
+                self.run_check(java=21, client_header=bytes.fromhex('cafebabe 0000 0042'))
 
     def test_rejects_wrong_environment_and_identity(self):
         for meta, key, value in ((self.outer, 'environment', '*'), (self.inner, 'id', 'other'),
@@ -88,10 +90,9 @@ class VerifyTest(unittest.TestCase):
 
     def test_rejects_duplicate_entries_at_both_levels(self):
         for opt, name in [('outer_extra', 'fabric.mod.json'), ('inner_extra', 'fabric.mod.json'),
-                          ('outer_extra', self.road_path), ('inner_extra', self.protocol)]:
-            content = json.dumps(self.inner if opt == 'inner_extra' else self.outer) if name == 'fabric.mod.json' else self.payload
-            with self.subTest(name=name, opt=opt), self.assertRaises(ValueError):
-                self.run_check(**{opt: [(name, content)]})
+                          ('outer_extra', self.road_path), ('inner_extra', self.protocol), ('inner_extra', self.protocol + '/')]:
+            with self.subTest(name=name, opt=opt), self.assertRaisesRegex(ValueError, '重复条目'):
+                self.run_check(**{opt: [(name, self.payload)]})
 
     def test_checks_declarations_and_paths(self):
         for jars in ([{'file': self.other}], self.inner['jars'] * 2,
@@ -104,12 +105,12 @@ class VerifyTest(unittest.TestCase):
                     self.run_check(**{opt: [(name, self.payload)]})
 
     def test_rejects_declared_alias_even_if_present(self):
-        for path in ('../extra.jar', '/extra.jar', 'jars\\extra.jar', 'jars//extra.jar'):
+        for path in ('../extra.jar', '/extra.jar', 'jars\\extra.jar', 'jars//extra.jar', 'C:extra.jar'):
             with self.subTest(path=path), patch.dict(self.inner, jars=self.inner['jars'] + [{'file': path}]), self.assertRaises(ValueError):
                 self.run_check(inner_extra=[(path, self.payload)])
 
     def test_rejects_invalid_protocol(self):
-        for payload in (b'', b'not a jar', archive([]), self.payload.replace(b'payload', b'corrupt')):
+        for payload in (b'', b'not a jar', archive([]), archive([('dir/', b'')]), self.payload.replace(b'payload', b'corrupt')):
             with self.subTest(payload=payload[:10]), self.assertRaises((ValueError, BadZipFile)):
                 self.run_check(protocol=payload)
 

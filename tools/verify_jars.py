@@ -42,16 +42,16 @@ def read_manifest(jar, label):
         check(isinstance(path, str) and path in files, f"{label}: 内嵌文件不存在 {path!r}")
         check(path not in declared, f"{label}: 重复声明 {path!r}")
         declared.add(path)
-    embedded = {name for name in files if name.startswith("META-INF/jars/") and name.endswith(".jar")}
-    check(embedded <= declared, f"{label}: 未声明的内嵌包 {sorted(embedded - declared)}")
+    undeclared = sorted(name for name in files - declared if name.startswith("META-INF/jars/") and name.endswith(".jar"))
+    check(not undeclared, f"{label}: 未声明的内嵌包 {undeclared}")
     return meta, declared
 
 
 def verify(mc, java, version, road_version, repo, libs):
-    artifact_version = f"{version}+mc{mc}"
+    road_artifact_version = f"{road_version}+mc{mc}"
     libs_dir = Path(f"mod/versions/{mc}/build/libs")
     output = libs_dir / f"TSLmod-{version}-{mc}.jar"
-    road_name = f"yuiroad-fabric-{road_version}+mc{mc}.jar"
+    road_name = f"yuiroad-fabric-{road_artifact_version}.jar"
     nested = f"META-INF/jars/{road_name}"
     check(output.is_file() and output.stat().st_size, f"缺少成品：{output}")
     with ZipFile(output) as jar:
@@ -70,7 +70,7 @@ def verify(mc, java, version, road_version, repo, libs):
             check(len(header) == 8 and header[:4] == b"\xca\xfe\xba\xbe"
                   and 45 <= int.from_bytes(header[6:8], "big") <= 44 + int(java),
                   f"{output}: 入口类不是 Java {java} 可用的 class 版本")
-        check((meta["id"], meta["version"]) == ("tslmod", artifact_version), f"{output}: id/version 有误")
+        check((meta["id"], meta["version"]) == ("tslmod", f"{version}+mc{mc}"), f"{output}: id/version 有误")
         check(meta["depends"] == {
             "fabricloader": ">=" + libs["fabric-loader"],
             "fabric-language-kotlin": ">=" + libs["fabric-kotlin"],
@@ -84,7 +84,7 @@ def verify(mc, java, version, road_version, repo, libs):
         inner, declared = read_manifest(jar, road_name)
         check(inner.get("environment", "*") in ("client", "*"), f"{road_name}: 不支持客户端")
         check((inner["id"], inner["version"], inner["depends"]["minecraft"]) ==
-              ("yuiroad", f"{road_version}+mc{mc}", mc), f"{output}: YuiRoad 版本不匹配")
+              ("yuiroad", road_artifact_version, mc), f"{output}: YuiRoad 版本不匹配")
         protocol = f"META-INF/jars/protocol-{road_version}.jar"
         check(protocol in declared, f"{road_name}: 缺少 protocol 声明")
         with ZipFile(io.BytesIO(jar.read(protocol))) as protocol_jar:

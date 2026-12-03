@@ -2,6 +2,7 @@ package cn.zenoxs.tslmod.client
 
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.minecraft.client.gui.Font
+import net.minecraft.client.gui.components.EditBox
 import net.minecraft.client.gui.screens.Screen
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor as Gfx
@@ -25,6 +26,14 @@ internal class ChatTabCanvas private constructor(private val g: Gfx, val font: F
         g.text(font, s, x, y, argb, false)
         //?} else {
         /*g.drawString(font, s, x, y, argb, false)
+        *///?}
+    }
+
+    fun searchBox(box: EditBox, mouseX: Int, mouseY: Int) {
+        //? if >=26.1 {
+        box.extractRenderState(g, mouseX, mouseY, 0f)
+        //?} else {
+        /*box.render(g, mouseX, mouseY, 0f)
         *///?}
     }
 

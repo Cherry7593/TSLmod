@@ -14,8 +14,20 @@ class ChatSessionTest {
     }, first = true, last = true)
     private fun line(n: Long, peer: String? = null) = ChatLine("m$n", n, "Alex", "{}", peer)
 
+    private var onlineRequests = 0
     private fun receive(connection: Any, packet: Packet) {
-        if (session.receivingFrom(connection)) state.accept(packet)
+        if (session.receivingFrom(connection)) session.accept(packet, browsing = true) { onlineRequests++ }
+    }
+
+    @Test fun `only the first complete snapshot per connection requests online even without reply`() {
+        val c = Any(); session.join(c, ::hello)
+        receive(c, snapshot.copy(last = false)); assertEquals(0, onlineRequests)
+        receive(c, snapshot.copy(first = false, channels = emptyList())); assertEquals(1, onlineRequests)
+        receive(c, snapshot); session.unregister(c); session.register(c, ::hello); receive(c, snapshot)
+        assertEquals(1, onlineRequests)
+        assertTrue(session.budget.admit(0, online = true))
+        val next = Any(); session.join(next, ::hello); receive(next, snapshot)
+        assertEquals(2, onlineRequests); assertTrue(session.budget.admit(0, online = true))
     }
 
     @Test fun `a new level on the same play connection continues history and live chat without a snapshot`() {
@@ -24,7 +36,8 @@ class ChatSessionTest {
         val overworld = Level("overworld", Any())
         session.join(overworld.connection, ::hello)
         receive(overworld.connection, snapshot)
-        state.select("local")
+        receive(overworld.connection, Packet.OnlinePlayers(listOf("Alex"), true, true))
+        state.select("pm:Alex"); state.select("local")
         receive(overworld.connection, Packet.Message("pm", line(1, "Alex")))
         receive(overworld.connection, Packet.History("local", listOf(line(2)), first = true, last = false))
 
@@ -35,6 +48,7 @@ class ChatSessionTest {
         assertEquals("local", state.selected); assertEquals(snapshot.channels, state.channels)
         assertEquals(listOf(line(1, "Alex")), state.lines("pm")); assertEquals(1, state.unread("pm"))
         assertEquals(listOf(line(2), line(3), line(4)), state.lines("local"))
+        assertEquals(listOf("Alex"), state.contacts); assertEquals(listOf("Alex"), state.onlinePlayers)
         assertEquals(1, hellos); assertEquals(1, viewResets)
     }
 
@@ -43,7 +57,10 @@ class ChatSessionTest {
         session.join(a, ::hello); receive(a, snapshot); state.select("local")
         receive(a, Packet.Message("pm", line(1, "Alex")))
         receive(a, Packet.History("local", listOf(line(2)), first = true, last = false))
+        receive(a, Packet.OnlinePlayers(listOf("Alex"), true, true)); state.select("pm:Alex")
+        assertTrue(state.contacts.isNotEmpty()); assertNotNull(state.onlinePlayers)
         session.join(b, ::hello)
+        assertTrue(state.contacts.isEmpty()); assertNull(state.onlinePlayers)
         assertFalse(state.ready); assertEquals("all", state.selected); assertNull(state.pmTarget)
         assertNull(state.recentPeer); assertTrue(state.channels.isEmpty()); assertTrue(state.lines("all").isEmpty())
         assertEquals(0, state.unread("pm")); assertEquals(2, hellos)
@@ -51,7 +68,10 @@ class ChatSessionTest {
         assertFalse(state.ready); assertEquals(2, viewResets); assertTrue(session.receivingFrom(b))
         receive(b, snapshot); receive(b, Packet.History("local", emptyList(), first = false, last = true))
         assertTrue(state.lines("local").isEmpty()); receive(b, Packet.Message("local", line(3)))
+        receive(b, Packet.OnlinePlayers(listOf("Alex"), true, true)); state.select("pm:Alex")
+        assertTrue(state.contacts.isNotEmpty()); assertNotNull(state.onlinePlayers)
         session.disconnect(b)
+        assertTrue(state.contacts.isEmpty()); assertNull(state.onlinePlayers)
         assertFalse(state.ready); assertTrue(state.lines("all").isEmpty()); assertFalse(session.receivingFrom(b))
         session.register(b, ::hello); assertEquals(2, hellos); assertEquals(3, viewResets)
     }

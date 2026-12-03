@@ -8,6 +8,7 @@ class ChatSession<C : Any>(private val clearView: () -> Unit) {
     private var owner: C? = null
     private var greeted = false
     private var advertised = false
+    private var requestedInitialOnline = false
 
     fun join(connection: C, hello: () -> Boolean) {
         reset(connection)
@@ -28,6 +29,14 @@ class ChatSession<C : Any>(private val clearView: () -> Unit) {
 
     fun receivingFrom(connection: C?) = connection != null && connection === owner && advertised && greeted
 
+    fun accept(packet: Packet, browsing: Boolean, requestOnline: () -> Unit) {
+        state.accept(packet, browsing)
+        if (state.ready && !requestedInitialOnline) {
+            requestedInitialOnline = true // No retry loop if an old server ignores this request.
+            requestOnline()
+        }
+    }
+
     fun disconnect(connection: C) {
         if (owner === connection) reset(null)
     }
@@ -36,6 +45,7 @@ class ChatSession<C : Any>(private val clearView: () -> Unit) {
         owner = next
         advertised = false
         greeted = false
+        requestedInitialOnline = false
         budget = SendBudget()
         state.reset()
         clearView()

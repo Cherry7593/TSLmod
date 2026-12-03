@@ -17,6 +17,7 @@ import com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT
 import com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_RIGHT
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.screens.ChatScreen
+import net.minecraft.client.input.MouseButtonEvent
 
 /**
  * 原版聊天界面（[ChatScreen]）里的频道页签行 + 发送目标提示。
@@ -56,6 +57,10 @@ object ChatTabUi {
     private val TOOLTIP_BG = 0xF0121216.toInt()
     private val TOOLTIP_EDGE = 0x50FFFFFF
 
+    private const val DROP = " ▾"
+    private var menu: ChatPmMenu? = null
+    fun closePopup() { menu?.close() }
+
     fun install() {
         ScreenEvents.AFTER_INIT.register { client, screen, _, _ ->
             // 精确匹配：子类（床上聊天、其他模组的聊天界面）布局不同。
@@ -64,20 +69,28 @@ object ChatTabUi {
             ChatTabs.state.markSelectedRead()
             ChatTabView.refresh()
             val font = client.font
+            closePopup()
+            val owner = ChatPmMenu(chat, font)
+            menu = owner
+            ScreenEvents.remove(screen).register { if (menu === owner) { closePopup(); menu = null } }
             ChatTabCanvas.afterRender(screen, font) { canvas, mouseX, mouseY -> render(chat, canvas, mouseX, mouseY) }
             ScreenMouseEvents.allowMouseClick(screen).register { _, event ->
-                !click(chat, font, event.x(), event.y(), event.button())
+                !click(chat, font, event)
             }
             ScreenMouseEvents.allowMouseScroll(screen).register { _, x, y, _, dy ->
                 val f = compute(chat, font)
-                if (dy == 0.0 || f == null || ChatTabLayout.hit(f.row, f.top, x, y) == null) true
+                val panel = f?.let(::popupFrame)
+                if (panel != null && owner.scroll(panel, x, y, dy)) false
+                else if (dy == 0.0 || f == null || ChatTabLayout.hit(f.row, f.top, x, y) == null) true
                 else { cycle(f, if (dy > 0) -1 else 1); false }
             }
             ScreenKeyboardEvents.allowKeyPress(screen).register { _, event ->
-                if (!event.hasAltDown() || (!event.isLeft && !event.isRight)) return@register true
-                val f = compute(chat, font) ?: return@register true
-                cycle(f, if (event.isLeft) -1 else 1)
-                false
+                val f = compute(chat, font) ?: run { closePopup(); return@register true }
+                if (event.hasAltDown() && (event.isLeft || event.isRight)) {
+                    cycle(f, if (event.isLeft) -1 else 1); return@register false
+                }
+                val panel = popupFrame(f)
+                panel == null || !owner.key(panel, event)
             }
         }
     }
@@ -132,7 +145,7 @@ object ChatTabUi {
         val all = Tab(ALL, "全部", TEXT, muted = false, canSpeak = true, unread = 0, badge = null, isChannel = false)
         val tabs = listOf(all) + channels.map { ch ->
             val unread = state.unread(ch.id)
-            val label = ch.label.ifBlank { ch.id }
+            val label = if (ch.id == PM) "私聊" else ch.label.ifBlank { ch.id }
             Tab(
                 id = ch.id,
                 label = (if (ch.muted) "∕ " else "") + if (ch.id == PM && peerView != null) "$label·$peerView" else label,
@@ -147,7 +160,11 @@ object ChatTabUi {
         val selected = tabs.indexOfFirst { it.id == selectedId }
         val activeId = state.activeChannel
         val pm = state.pmTarget?.takeIf { it.isNotBlank() }
-        val target = if (pm != null) {
+        val inspected = peerView ?: pm
+        val block = state.pmBlock()
+        val target = if (inspected != null && block != null) {
+            Target(block.label, inspected, TEXT_DIM, blocked = true, pm = true)
+        } else if (pm != null) {
             Target("私聊", pm, PM_COLOR, blocked = false, pm = true)
         } else {
             val active = tabs.firstOrNull { it.isChannel && it.id == activeId }
@@ -161,17 +178,18 @@ object ChatTabUi {
         val name = ellipsize(font, target.name, CHIP_NAME_MAX)
         val nameWidth = font.width(name)
         val fullChip = 5 + font.width(target.prefix) + 4 + nameWidth + 4
-        val compactChip = 5 + nameWidth + 4
+        val compactName = if (target.pm && target.blocked) target.prefix else name
+        val compactChip = 5 + font.width(compactName) + 4
         // 页签区至少要能放下一个缩短的页签和两侧箭头，否则先压缩、再省略“发往”提示（目标色线仍在）。
         val minTabs = PAD * 2 + ChatTabLayout.MIN_LABEL + (ARROW_WIDTH + ChatTabLayout.GAP) * 2
         val chip = when {
             inner - fullChip - CHIP_GAP >= minTabs + 30 -> Chip(width - EDGE - fullChip, fullChip, target.prefix, name)
-            inner - compactChip - CHIP_GAP >= minTabs -> Chip(width - EDGE - compactChip, compactChip, null, name)
+            inner - compactChip - CHIP_GAP >= minTabs -> Chip(width - EDGE - compactChip, compactChip, null, compactName)
             else -> null
         }
         val tabsMax = (chip?.let { it.x - CHIP_GAP } ?: (width - EDGE)) - EDGE
         val sizes = tabs.map { t ->
-            ChatTabLayout.TabSize(font.width(t.label), t.badge?.let { font.width(it) + 4 } ?: 0)
+            ChatTabLayout.TabSize(font.width(t.label) + if (t.id == PM) font.width(DROP) else 0, t.badge?.let { font.width(it) + 4 } ?: 0)
         }
         val row = ChatTabLayout.arrange(sizes, selected, EDGE, tabsMax)
         return Frame(width, top, tabs, selected, row, target, chip, activeId, state.recentPeer?.takeIf { it.isNotBlank() }, viewing)
@@ -180,22 +198,38 @@ object ChatTabUi {
     // ---- 输入 ----------------------------------------------------------------------------------------
 
     /** 返回 true 表示点击已被页签消费，原版不再处理。 */
-    private fun click(screen: ChatScreen, font: Font, x: Double, y: Double, button: Int): Boolean {
-        val f = compute(screen, font) ?: return false
-        val hit = ChatTabLayout.hit(f.row, f.top, x, y) ?: return false
+    private fun popupFrame(f: Frame): PmPopup.Frame? {
+        val owner = menu?.takeIf { it.open } ?: return null
+        val anchor = f.row.tabs.find { f.tabs[it.index].id == PM }
+        return anchor?.let { owner.frame(it.x, f.top) } ?: run { owner.close(); null }
+    }
+
+    private fun selectTab(id: String, arrow: Boolean = false) {
+        if (id == PM) menu?.tabClick(arrow) else { closePopup(); ChatTabs.select(id) }
+    }
+
+    private fun click(screen: ChatScreen, font: Font, event: MouseButtonEvent): Boolean {
+        val x = event.x(); val y = event.y(); val button = event.button()
+        val f = compute(screen, font) ?: run { closePopup(); return false }
+        popupFrame(f)?.let { if (menu?.click(it, event) == true) return true }
+        val hit = ChatTabLayout.hit(f.row, f.top, x, y) ?: run { closePopup(); return false }
         when (hit) {
             is Hit.Tab -> {
                 val tab = f.tabs[hit.index]
                 when (button) {
-                    MOUSE_BUTTON_LEFT -> ChatTabs.select(tab.id)
-                    MOUSE_BUTTON_RIGHT -> if (tab.isChannel && tab.id != PM) ChatTabs.mute(tab.id) else return false
+                    MOUSE_BUTTON_LEFT -> {
+                        val p = f.row.tabs.first { it.index == hit.index }
+                        val arrowEnd = p.x + PAD + p.labelWidth
+                        selectTab(tab.id, tab.id == PM && x >= arrowEnd - font.width(DROP) && x < arrowEnd + PAD)
+                    }
+                    MOUSE_BUTTON_RIGHT -> { closePopup(); if (tab.isChannel && tab.id != PM) ChatTabs.mute(tab.id) else return false }
                     else -> return false
                 }
             }
             Hit.Prev, Hit.Next -> {
                 if (button != MOUSE_BUTTON_LEFT) return false
                 val index = if (hit == Hit.Prev) f.row.firstShown - 1 else f.row.lastShown + 1
-                ChatTabs.select(f.tabs[index].id)
+                selectTab(f.tabs[index].id)
             }
         }
         return true
@@ -203,7 +237,7 @@ object ChatTabUi {
 
     private fun cycle(f: Frame, delta: Int) {
         val next = ChatTabLayout.cycle(f.selected, delta, f.tabs.size)
-        if (next != f.selected) ChatTabs.select(f.tabs[next].id)
+        if (next != f.selected) selectTab(f.tabs[next].id)
     }
 
     // ---- 绘制 ----------------------------------------------------------------------------------------
@@ -214,7 +248,7 @@ object ChatTabUi {
     }
 
     private fun render(screen: ChatScreen, c: ChatTabCanvas, mouseX: Int, mouseY: Int) {
-        val f = compute(screen, c.font) ?: return
+        val f = compute(screen, c.font) ?: run { closePopup(); return }
         val mx = mouseX.toDouble()
         val my = mouseY.toDouble()
         val hover: Hover? = ChatTabLayout.hit(f.row, f.top, mx, my)?.let { Hover.OnHit(it) }
@@ -230,6 +264,7 @@ object ChatTabUi {
         f.row.nextArrowX?.let { drawArrow(c, f, it, ">", f.row.lastShown + 1 until f.tabs.size, (hover as? Hover.OnHit)?.hit == Hit.Next) }
         f.chip?.let { drawChip(c, f, it, hover == Hover.OnChip) }
 
+        popupFrame(f)?.let { menu?.draw(c, it, mouseX, mouseY); return }
         when (hover) {
             is Hover.OnHit -> tooltip(c, f, mouseX, when (val hit = hover.hit) {
                 is Hit.Tab -> tabTooltip(f, f.tabs[hit.index], hit.index == f.selected)
@@ -262,7 +297,11 @@ object ChatTabUi {
             hovered -> TEXT_HOVER
             else -> TEXT_IDLE
         }
-        c.text(ellipsize(c.font, t.label, p.labelWidth), x1 + PAD, y1 + TEXT_Y, textColor)
+        val suffix = if (t.id == PM) DROP else ""
+        val title = ellipsize(c.font, t.label, p.labelWidth - c.font.width(suffix))
+        c.text(title, x1 + PAD, y1 + TEXT_Y, textColor)
+        if (suffix.isNotEmpty() && p.labelWidth >= c.font.width(suffix))
+            c.text(suffix, x1 + PAD + p.labelWidth - c.font.width(suffix), y1 + TEXT_Y, textColor)
         t.badge?.let { badge ->
             val bx = x1 + PAD + p.labelWidth + BADGE_GAP
             c.fill(bx, y1 + 2, bx + c.font.width(badge) + 4, y1 + ROW_HEIGHT - 1, BADGE_BG)
@@ -301,7 +340,7 @@ object ChatTabUi {
         add(Line(t.label, if (t.muted) TEXT_SOFT else t.color))
         if (!t.isChannel) add(Line("所有频道的消息都在这里", TEXT_SOFT))
         if (selected) add(Line("正在查看", TEXT_SOFT))
-        if (t.id == PM && !f.target.pm && f.recentPeer == null) add(Line("输入 /msg <玩家> 发起私聊", TEXT_SOFT))
+        if (t.id == PM) add(Line("点 ▾ 查看联系人或发起新私聊", TEXT_SOFT))
         if (t.unread > 0) add(Line("未读 ${t.unread} 条", TEXT_SOFT))
         if (t.muted) add(Line("已静音：不再接收这个频道的新消息", TEXT_SOFT))
         if (t.isChannel && !t.canSpeak) add(Line("只读频道：不能在此发言", WARN))
@@ -321,6 +360,7 @@ object ChatTabUi {
     private fun chipTooltip(f: Frame): List<Line> = buildList {
         val target = f.target
         when {
+            target.pm && target.blocked -> add(Line("${target.name}：${target.prefix} · 暂不发送私聊", WARN))
             target.pm -> {
                 add(Line("私聊中：消息只发给 ${target.name}", PM_COLOR))
             }

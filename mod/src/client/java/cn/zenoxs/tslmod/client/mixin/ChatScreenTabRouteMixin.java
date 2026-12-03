@@ -1,6 +1,8 @@
 package cn.zenoxs.tslmod.client.mixin;
 
 import cn.zenoxs.tslmod.client.ChatTabView;
+import cn.zenoxs.tslmod.client.ChatTabs;
+import net.minecraft.client.input.KeyEvent;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.gui.components.ChatComponent;
@@ -9,6 +11,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 //? if >=26.2 {
 import net.minecraft.client.gui.Hud;
 //?} else {
@@ -35,6 +38,16 @@ public abstract class ChatScreenTabRouteMixin {
     private ChatComponent tslmod$routeChat(Gui owner, Operation<ChatComponent> original) {
             *///?}
         return ChatTabView.route(original.call(owner));
+    }
+
+    // Only after vanilla suggestions/keybindings declined Enter. Cancel the submit AND its draft cleanup.
+    @Inject(method = "keyPressed(Lnet/minecraft/client/input/KeyEvent;)Z", cancellable = true,
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/ChatScreen;handleChatInput(Ljava/lang/String;Z)V"))
+    private void tslmod$keepPrivateDraft(KeyEvent key, CallbackInfoReturnable<Boolean> cir) {
+        if (ChatTabs.INSTANCE.getState().pmBlock() != null && ChatTabs.INSTANCE.chatOpen()
+                && !((ChatScreenAccessor) this).tslmod$input().getValue().stripLeading().startsWith("/")) {
+            cir.setReturnValue(true);
+        }
     }
 
     @Inject(method = "removed()V", at = @At("HEAD"))

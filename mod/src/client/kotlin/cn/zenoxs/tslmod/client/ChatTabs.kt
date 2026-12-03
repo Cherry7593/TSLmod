@@ -2,6 +2,7 @@ package cn.zenoxs.tslmod.client
 
 import cn.zenoxs.tslmod.chat.ChatCodec
 import cn.zenoxs.tslmod.chat.ChatSession
+import cn.zenoxs.tslmod.chat.Packet
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry
@@ -37,7 +38,10 @@ private class ChannelPayload(val bytes: ByteArray) : CustomPacketPayload {
 }
 
 object ChatTabs {
-    private val session = ChatSession<ClientPacketListener>(ChatTabView::reset)
+    private val session = ChatSession<ClientPacketListener> {
+        ChatTabUi.closePopup()
+        ChatTabView.reset()
+    }
     val state get() = session.state
 
     fun install(version: String) {
@@ -53,8 +57,10 @@ object ChatTabs {
             if (session.receivingFrom(ctx.client().connection)) {
                 val packet = ChatCodec.decode(payload.bytes)
                 if (packet == null) state.discardPartial() else {
-                    state.accept(packet, browsing = chatOpen())
-                    if (chatOpen()) ChatTabView.refresh()
+                    val browsing = chatOpen()
+                    session.accept(packet, browsing, ::refreshOnline)
+                    if (packet is Packet.State && state.channels.none { it.id == "pm" }) ChatTabUi.closePopup()
+                    if (browsing) ChatTabView.refresh()
                 }
             }
         }
@@ -65,7 +71,10 @@ object ChatTabs {
             if (ChannelPayload.TYPE.id() in ids) client.execute { session.register(handler, ::hello) }
         }
         ChannelEvents.UNREGISTER.register { handler, _, client, ids ->
-            if (ChannelPayload.TYPE.id() in ids) client.execute { session.unregister(handler) }
+            if (ChannelPayload.TYPE.id() in ids) client.execute {
+                if (session.receivingFrom(handler)) ChatTabUi.closePopup()
+                session.unregister(handler)
+            }
         }
         ClientPlayConnectionEvents.DISCONNECT.register { handler, _ -> session.disconnect(handler) }
     }
@@ -79,16 +88,32 @@ object ChatTabs {
         *///?}
     }
 
+    fun refreshOnline() {
+        if (state.ready) send(ChatCodec.requestOnline(), online = true)
+    }
+
+    fun closeContact(name: String) {
+        state.closeContact(name)
+        ChatTabView.refresh()
+    }
+
     fun select(id: String) {
         if (!state.ready) return
+        val target = id.takeIf { it.startsWith("pm:") }?.substringAfter(':')
+        if (target != null && !ChatCodec.validPlayer(target)) return
         val refresh = id == state.selected
         state.select(id)
         ChatTabView.refresh()
-        val channel = state.channels.find { it.id == id } ?: return // “全部”只改变查看范围。
-        val target = if (id == "pm") state.pmTarget ?: state.recentPeer else null
+        if (id == "pm" || id == "all") return // Both are browse-only views.
+        if (target != null) {
+            if (state.selected.equals(id, ignoreCase = true) && state.isOnline(target) != false &&
+                state.channels.any { it.id == "pm" && it.canSpeak } && send(ChatCodec.switchChannel("pm", target))) state.switchSent(id)
+            return // Peer views never request channel history.
+        }
+        val channel = state.channels.find { it.id == id } ?: return
         // Always send the latest click, even if it matches the last ACK: a different switch
         // may already be in flight. Only a subsequent state can confirm the speaking target.
-        if (channel.canSpeak) send(ChatCodec.switchChannel(id, target))
+        if (channel.canSpeak && send(ChatCodec.switchChannel(id))) state.switchSent(id)
         // Initial history is pushed by the server. Only an explicit re-click requests a refresh.
         if (refresh && !channel.muted) send(ChatCodec.requestHistory(id), history = true)
     }
@@ -98,8 +123,8 @@ object ChatTabs {
         send(ChatCodec.toggleMute(id, !channel.muted)) // Wait for state; never optimistically flip.
     }
 
-    private fun send(bytes: ByteArray?, history: Boolean = false): Boolean {
-        if (bytes == null || !ClientPlayNetworking.canSend(ChannelPayload.TYPE) || !session.budget.admit(System.nanoTime(), history)) return false
+    private fun send(bytes: ByteArray?, history: Boolean = false, online: Boolean = false): Boolean {
+        if (bytes == null || !ClientPlayNetworking.canSend(ChannelPayload.TYPE) || !session.budget.admit(System.nanoTime(), history, online)) return false
         ClientPlayNetworking.send(ChannelPayload(bytes))
         return true
     }

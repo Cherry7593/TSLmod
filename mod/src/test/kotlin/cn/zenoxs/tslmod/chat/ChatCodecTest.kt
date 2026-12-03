@@ -17,6 +17,7 @@ class ChatCodecTest {
         assertEquals(Packet.State("local", null, listOf(Channel("local", "本服", "#FFD166", false, true)), true, false), decode(state))
         val history = """{"v":1,"type":"history_batch","channel":"local","messages":[$row],"first":0,"last":1}"""
         assertEquals("abc", (decode(history) as Packet.History).messages.single().messageId)
+        assertNull(decode(history.replace("\"last\":1", "\"last\":true")))
     }
 
     @Test fun `reject bad envelope schema and nested rows`() {
@@ -35,7 +36,21 @@ class ChatCodecTest {
         assertNotNull(ChatCodec.decode(padded)); assertNull(ChatCodec.decode(padded + 32.toByte()))
     }
 
+    @Test fun `online packet uses actual booleans and an array of valid player names`() {
+        val wire = """{"v":1,"type":"online_players","players":["Alex_1","0"],"first":true,"last":false}"""
+        assertEquals(Packet.OnlinePlayers(listOf("Alex_1", "0"), true, false), decode(wire))
+        assertEquals(Packet.OnlinePlayers(emptyList(), true, true), decode(wire.replace("\"Alex_1\",\"0\"", "").replace("false", "true")))
+        for (bad in listOf(wire.replace("true", "1"), wire.replace("false", "\"false\""),
+            wire.replace("Alex_1", ""), wire.replace("Alex_1", "甲"), wire.replace("Alex_1", "a".repeat(17)),
+            wire.replace("\"0\"", "0"), wire.replace("[\"Alex_1\",\"0\"]", "null"),
+            wire.replace("\"v\":1", "\"v\":2"), wire.replace("\"v\":1", "\"v\":\"1\""),
+            wire.replace("\"last\":false", "\"other\":false"), wire.replace("\"last\":false", "\"last\":false,\"extra\":0"))) {
+            assertNull(decode(bad), bad)
+        }
+    }
+
     @Test fun `requests contain only the operation fields`() {
+        assertEquals("""{"v":1,"type":"request_online"}""", ChatCodec.requestOnline()!!.decodeToString())
         assertEquals("""{"v":1,"type":"hello","modVersion":"1.2"}""", ChatCodec.hello("1.2")!!.decodeToString())
         assertEquals("""{"v":1,"type":"switch_channel","channel":"pm","pmTarget":"Alex_1"}""", ChatCodec.switchChannel("pm", "Alex_1")!!.decodeToString())
         assertEquals("""{"v":1,"type":"switch_channel","channel":"local"}""", ChatCodec.switchChannel("local", null)!!.decodeToString())

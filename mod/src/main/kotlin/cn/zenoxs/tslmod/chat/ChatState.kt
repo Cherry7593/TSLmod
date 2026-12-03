@@ -12,8 +12,36 @@ class ChatState {
         private set
     var pmTarget: String? = null
         private set
-    var recentPeer: String? = null
+    private data class Contact(val name: String, val latest: Long?)
+    private val peers = mutableListOf<Contact>() // Newest message first; manually opened peers without messages last.
+    // Ten rows fit in the popup; overflow must remain reachable by scrolling (including its unread).
+    var contacts: List<String> = emptyList()
         private set
+    val recentPeer: String? get() = peers.firstOrNull { it.latest != null }?.name
+    private val pmUnread = mutableMapOf<String?, Int>() // null is a legacy PM with no peer metadata.
+
+    private var roster: Map<String, String>? = null
+    private var pendingRoster: MutableMap<String, String>? = null
+    // Keep the published list immutable and reuse it between render frames.
+    var onlinePlayers: List<String>? = null
+        private set
+    fun isOnline(name: String): Boolean? = roster?.containsKey(name.lowercase())
+
+    private var pendingSwitch: String? = null // Last request actually put on the wire, not the last clicked view.
+    fun switchSent(id: String) { pendingSwitch = id }
+
+    enum class PmBlock(val label: String) { OFFLINE("离线"), UNCONFIRMED("未锁定") }
+
+    /** Browsing a peer never licenses sending to the last public/PM target. Commands stay vanilla. */
+    fun pmBlock(): PmBlock? {
+        if (!ready) return null
+        val peer = selected.takeIf { it.startsWith("pm:") }?.substringAfter(':')
+        val target = peer ?: pmTarget ?: return null
+        if (isOnline(target) == false) return PmBlock.OFFLINE
+        if (peer != null && (pendingSwitch != null || !peer.equals(pmTarget, true) || channels.none { it.id == "pm" && it.canSpeak }))
+            return PmBlock.UNCONFIRMED
+        return null
+    }
 
     private var pendingState: Packet.State? = null
     private data class Entry(val line: ChatLine, val live: Boolean, var unread: Boolean)
@@ -23,6 +51,7 @@ class ChatState {
 
     fun accept(packet: Packet, browsing: Boolean = true) {
         when (packet) {
+            is Packet.OnlinePlayers -> if (ready && channels.any { it.id == "pm" }) acceptOnline(packet)
             is Packet.State -> acceptState(packet)
             is Packet.Message -> if (subscribed(packet.channel)) acceptLive(packet.channel, packet.line, browsing)
             is Packet.History -> if (packet.channel != "pm" && subscribed(packet.channel)) acceptHistory(packet)
@@ -42,10 +71,12 @@ class ChatState {
         if (!p.last) { pendingState = p.copy(channels = rows.toList()); return }
 
         channels = rows.toList(); activeChannel = p.activeChannel; pmTarget = p.pmTarget; ready = true
+        val confirmed = pmTarget?.let { "pm:$it" } ?: activeChannel
+        if (confirmed.equals(pendingSwitch, true)) pendingSwitch = null
         val allowed = channels.mapTo(mutableSetOf(), Channel::id)
         visible.keys.retainAll(allowed)
         pendingHistory.keys.removeIf { !subscribed(it) }
-        if ("pm" !in allowed) recentPeer = null
+        if ("pm" !in allowed) { peers.clear(); contacts = emptyList(); pmUnread.clear(); clearRoster() }
         if (selected != "all" && selected.substringBefore(':') !in allowed) select("all")
     }
 
@@ -57,9 +88,44 @@ class ChatState {
             if (!previous.live) buffer[line.messageId] = previous.copy(line = line, live = true)
             return
         }
-        if (id == "pm" && line.pmPeer != null) recentPeer = line.pmPeer
-        buffer[line.messageId] = Entry(line, live = true, unread = !browsing || selected == "all" || !matches(selected, id, line))
+        val unread = !browsing || selected == "all" || !matches(selected, id, line)
+        if (id == "pm") {
+            line.pmPeer?.let { remember(it, line.timestamp) }
+            if (unread) pmUnread.merge(line.pmPeer?.lowercase(), 1, Int::plus)
+        }
+        buffer[line.messageId] = Entry(line, live = true, unread = id != "pm" && unread)
         if (buffer.size > LIMIT) buffer.remove(buffer.values.minBy { it.line.timestamp }.line.messageId)
+    }
+
+    private fun remember(name: String, time: Long? = null): Contact {
+        val previous = peers.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        if (previous != null && (time == null || previous.latest != null && previous.latest > time)) return previous
+        peers.remove(previous)
+        val contact = Contact(previous?.name ?: name, time)
+        val at = peers.indexOfFirst { it.latest == null || time != null && it.latest <= time }
+        peers.add(if (at < 0) peers.size else at, contact)
+        contacts = peers.map { it.name }
+        return contact
+    }
+
+    fun closeContact(name: String) {
+        if (peers.removeIf { it.name.equals(name, ignoreCase = true) }) contacts = peers.map { it.name }
+        pmUnread.remove(name.lowercase())
+        if (selected.equals("pm:$name", ignoreCase = true)) selected = "pm" // Don't mark other peers read on a removal.
+    }
+
+    private fun acceptOnline(p: Packet.OnlinePlayers) {
+        if (p.first) pendingRoster = linkedMapOf()
+        val staged = pendingRoster ?: return
+        for (name in p.players) {
+            staged.putIfAbsent(name.lowercase(), name)
+            if (staged.size > ROSTER_LIMIT) { pendingRoster = null; return }
+        }
+        if (p.last) { roster = staged; onlinePlayers = staged.values.toList(); pendingRoster = null }
+    }
+
+    private fun clearRoster() {
+        roster = null; onlinePlayers = null; pendingRoster = null
     }
 
     private fun acceptHistory(p: Packet.History) {
@@ -86,30 +152,49 @@ class ChatState {
     }
 
     fun lines(id: String): List<ChatLine> = entries(id).map { it.line }.sortedWith(order).toList()
-    fun unread(id: String): Int = if (id == "all") 0 else entries(id).count { it.unread }
-
-    fun markSelectedRead() {
-        if (selected != "all") entries(selected).forEach { it.unread = false }
+    fun unread(id: String): Int = when {
+        id == "all" -> 0
+        id == "pm" -> pmUnread.values.sum()
+        id.startsWith("pm:") -> pmUnread[id.substringAfter(':').lowercase()] ?: 0
+        else -> entries(id).count { it.unread }
     }
 
-    fun discardPartial() { pendingState = null; pendingHistory.clear() }
+    fun markSelectedRead() {
+        when {
+            selected == "pm" -> pmUnread.clear()
+            selected.startsWith("pm:") -> pmUnread.remove(selected.substringAfter(':').lowercase())
+            selected != "all" -> entries(selected).forEach { it.unread = false }
+        }
+    }
 
-    /** `pm` shows all private lines; `pm:<name>` limits the view to a known peer, case-insensitively. */
+    fun discardPartial() { pendingState = null; pendingHistory.clear(); pendingRoster = null }
+
+    /** A valid peer can be opened before its first private message arrives. */
     fun select(id: String) {
-        if (id != "all" && channels.none { it.id == id } && !(id.startsWith("pm:") && entries(id).any())) return
-        selected = id
+        selected = if (id.startsWith("pm:")) {
+            val name = id.substringAfter(':')
+            if (!ready || channels.none { it.id == "pm" } || !ChatCodec.validPlayer(name)) return
+            "pm:${remember(name).name}"
+        } else {
+            if (id != "all" && channels.none { it.id == id }) return
+            id
+        }
         markSelectedRead()
     }
 
     fun awaitSnapshot() {
-        ready = false
+        ready = false; pendingSwitch = null; clearRoster()
         discardPartial()
     }
 
     fun reset() {
         awaitSnapshot(); visible.clear(); channels = emptyList()
-        selected = "all"; activeChannel = "global"; pmTarget = null; recentPeer = null
+        peers.clear(); contacts = emptyList(); pmUnread.clear()
+        selected = "all"; activeChannel = "global"; pmTarget = null
     }
 
-    private companion object { const val LIMIT = 100 }
+    private companion object {
+        const val LIMIT = 100
+        const val ROSTER_LIMIT = 4096
+    }
 }

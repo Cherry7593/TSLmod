@@ -17,6 +17,7 @@ data class ChatLine(val messageId: String, val timestamp: Long, val senderName: 
 data class Channel(val id: String, val label: String, val color: String, val muted: Boolean, val canSpeak: Boolean)
 sealed interface Packet {
     data class State(val activeChannel: String, val pmTarget: String?, val channels: List<Channel>, val first: Boolean, val last: Boolean) : Packet
+    data class OnlinePlayers(val players: List<String>, val first: Boolean, val last: Boolean) : Packet
     data class Message(val channel: String, val line: ChatLine) : Packet
     data class History(val channel: String, val messages: List<ChatLine>, val first: Boolean, val last: Boolean) : Packet
 }
@@ -25,6 +26,9 @@ object ChatCodec {
     const val MAX_IN = 24576
     private val ids = setOf("global", "local", "town", "pm")
     private val player = Regex("[A-Za-z0-9_]{1,16}")
+
+    fun validPlayer(name: String) = player.matches(name)
+    fun requestOnline() = request("request_online") {}
 
     fun hello(version: String): ByteArray? {
         if (version.length !in 1..64 || version.isBlank() || version.any(Char::isISOControl) || !validUnicode(version)) return null
@@ -67,6 +71,14 @@ object ChatCodec {
                         }
                         require(channels.distinctBy(Channel::id).size == channels.size)
                         Packet.State(active, target, channels, root.flag("first"), root.flag("last"))
+                    }
+                    "online_players" -> {
+                        root.keys("v", "type", "players", "first", "last")
+                        val players = (root["players"] as? JsonArray ?: invalid()).map {
+                            require(it is JsonPrimitive && it.isString && validPlayer(it.asString))
+                            it.asString
+                        }
+                        Packet.OnlinePlayers(players, root.bool("first"), root.bool("last"))
                     }
                     "message" -> {
                         val id = root.id("channel")

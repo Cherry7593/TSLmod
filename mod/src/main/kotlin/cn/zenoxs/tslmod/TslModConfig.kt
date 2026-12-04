@@ -1,18 +1,19 @@
 package cn.zenoxs.tslmod
 
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
-import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.charset.MalformedInputException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE_NEW
 
 /** Shared configuration; loading an existing file never rewrites it. */
@@ -36,7 +37,9 @@ data class TslModConfig(
             throw IOException("配置 JSON 无法解析，不覆盖原文件", e)
         }
         gson.toJsonTree(this).asJsonObject.entrySet().forEach { (key, value) -> obj.add(key, value) }
-        val temp = Files.createTempFile(file.toAbsolutePath().parent, ".tslmod-", ".tmp")
+        val parent = file.toAbsolutePath().parent
+        Files.createDirectories(parent)
+        val temp = Files.createTempFile(parent, ".tslmod-", ".tmp")
         try {
             Files.writeString(temp, gson.toJson(obj) + "\n")
             try {
@@ -49,37 +52,43 @@ data class TslModConfig(
         }
     }
 
+    private fun jsonLine() = gson.toJson(this) + "\n"
+
     companion object {
         private val gson = GsonBuilder().serializeNulls().setPrettyPrinting().create()
 
-        fun load(file: Path): TslModConfig {
+        fun load(file: Path): TslModConfig = try {
+            readExisting(file)
+        } catch (_: NoSuchFileException) {
+            file.parent?.let { Files.createDirectories(it) }
+            try {
+                TslModConfig().also { Files.writeString(file, it.jsonLine(), CREATE_NEW) }
+            } catch (_: FileAlreadyExistsException) {
+                readExisting(file)
+            }
+        }
+
+        private fun readExisting(file: Path): TslModConfig {
             val defaults = TslModConfig()
-            val text = try {
-                Files.readString(file)
+            val obj = try {
+                JsonParser.parseString(Files.readString(file)) as? JsonObject ?: return defaults
             } catch (_: MalformedInputException) {
                 return defaults
-            } catch (_: NoSuchFileException) {
-                try {
-                    Files.writeString(file, gson.toJson(defaults) + "\n", CREATE_NEW)
-                    return defaults
-                } catch (_: FileAlreadyExistsException) {
-                    Files.readString(file)
-                }
-            }
-            val root = try {
-                JsonParser.parseString(text)
             } catch (_: JsonParseException) {
                 return defaults
             }
-            if (!root.isJsonObject) return defaults
-            val obj = root.asJsonObject
-            val version = obj["schemaVersion"]?.let {
-                if (!it.isJsonPrimitive || !it.asJsonPrimitive.isNumber) return defaults
-                it.asString.toIntOrNull()?.takeIf { n -> n > 0 } ?: return defaults
-            } ?: defaults.schemaVersion
-            fun flag(key: String, fallback: Boolean) = obj[key]?.takeIf {
-                it.isJsonPrimitive && it.asJsonPrimitive.isBoolean
-            }?.asBoolean ?: fallback
+            val version = if (obj.has("schemaVersion")) {
+                val token = obj["schemaVersion"] as? JsonPrimitive
+                val parsed = if (token?.isNumber == true) token.asString.toIntOrNull() else null
+                if (parsed == null || parsed <= 0) return defaults
+                parsed
+            } else {
+                defaults.schemaVersion
+            }
+            fun flag(key: String, fallback: Boolean): Boolean {
+                val token = obj[key] as? JsonPrimitive
+                return if (token?.isBoolean == true) token.asBoolean else fallback
+            }
             return TslModConfig(
                 version,
                 flag("chatTabsEnabled", defaults.chatTabsEnabled),

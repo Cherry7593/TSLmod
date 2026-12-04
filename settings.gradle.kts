@@ -21,9 +21,10 @@ dependencyResolutionManagement {
 
 rootProject.name = "TSLmod"
 include("mod")
+val minecraftVersions = file("gradle/minecraft-targets.tsv").readLines().map { it.substringBefore('\t') }
 stonecutter {
     create(":mod") {
-        versions("1.21.11", "26.1.2", "26.2", "26.3")
+        versions(*minecraftVersions.toTypedArray())
         vcsVersion = "26.3"
     }
 }

@@ -17,6 +17,8 @@ jobs:
         with:
           path: TSLmod
           fetch-depth: 0
+      - name: Test jar verification offline
+        run: python3 -m unittest discover -s tools -v
       - name: Read YuiRoad version
         id: road
         run: |
@@ -39,7 +41,11 @@ jobs:
       - name: Build tagged YuiRoad client jars
         working-directory: YuiRoad
         run: |
-          ./gradlew :mod:1.21.11:build :mod:26.1.2:build :mod:26.2:build :mod:26.3:build --no-daemon
+          tasks=()
+          while IFS=$'\t' read -r mc _ || [[ -n "$mc" ]]; do
+            tasks+=(":mod:$mc:build")
+          done < ../TSLmod/gradle/minecraft-targets.tsv
+          ./gradlew "${tasks[@]}" --no-daemon
       - run: ./gradlew build --no-daemon
       - name: Verify and stage four client jars
         env:
@@ -48,9 +54,9 @@ jobs:
           version=$(./gradlew -q printVersion)
           python3 tools/verify_jars.py "$version" "$YUIROAD_VERSION" ../YuiRoad
           mkdir -p build/artifact
-          for mc in 1.21.11 26.1.2 26.2 26.3; do
+          while IFS=$'\t' read -r mc _ || [[ -n "$mc" ]]; do
             cp "mod/versions/$mc/build/libs/TSLmod-$version-$mc.jar" build/artifact/
-          done
+          done < gradle/minecraft-targets.tsv
       - uses: actions/upload-artifact@v4
         with:
           name: TSLmod

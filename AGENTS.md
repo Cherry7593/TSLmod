@@ -5,14 +5,16 @@
 ## 构建与验证
 
 - 在 `mod/src/` 编辑共用源码：`main` 放清单和配置，`client` 放 Fabric 入口，`test` 放 JUnit 5 测试。不要编辑 `mod/versions/` 下的生成文件。
-- `settings.gradle.kts` 注册 `1.21.11`、`26.1.2`、`26.2`、`26.3`；Stonecutter 活动版与 `vcsVersion` 均为 `26.3`。`mod/build.gradle.kts` 维护 Fabric API 映射和字节码目标（`1.21.11` 为 21，其余为 25）。
+- `gradle/minecraft-targets.tsv` 是版本清单，每行以制表符分隔 MC 版本、Java 目标和 Fabric API 版本，供 Stonecutter 注册、编译、CI 和成品核验共用。Stonecutter 活动版与 `vcsVersion` 均为 `26.3`。
 - 根目录 `gradle.properties` 管理版本。`./gradlew -q printVersion` 打印有效版本：HEAD 有 `v*` tag 时只允许一个、且必须匹配项目版本或其预发布版本；不匹配直接失败。
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
 export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew build --no-daemon
-# Python 3.11+；最后一个参数为存放四个原件的 YuiRoad 仓库
+# Python 3.11+；不依赖真实 jar 或 JDK 的回归测试
+python3 -m unittest discover -s tools -v
+# 最后一个参数为存放四个原件的 YuiRoad 仓库
 python3 tools/verify_jars.py "$(./gradlew -q printVersion)" 2.0.1 /path/to/YuiRoad
 ```
 

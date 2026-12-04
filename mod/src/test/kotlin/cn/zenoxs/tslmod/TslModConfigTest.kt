@@ -1,10 +1,21 @@
 package cn.zenoxs.tslmod
 
+import cn.zenoxs.tslmod.client.TslModClient
+import com.google.gson.JsonParser
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
 
 class TslModConfigTest {
@@ -14,13 +25,6 @@ class TslModConfigTest {
     private val file get() = directory.resolve("tslmod.json")
 
     @Test
-    fun `missing file gets default configuration`() {
-        assertEquals(TslModConfig(1), TslModConfig.load(file))
-        assertTrue(Files.isRegularFile(file))
-        assertEquals(1, com.google.gson.JsonParser.parseString(Files.readString(file)).asJsonObject["schemaVersion"].asInt)
-    }
-
-    @Test
     fun `saved configuration can be read back`() {
         val config = TslModConfig(2, chatTabsEnabled = false, showUnreadBadge = false)
         config.save(file)
@@ -28,14 +32,13 @@ class TslModConfigTest {
     }
 
     @Test
-    fun `missing field uses default without rewriting file`() {
-        checkFallback("""{"other": true}""")
-    }
-
-    @Test
-    fun `corrupt or mistyped configuration is preserved`() {
-        for (input in listOf("{", "null", "[]", """{"schemaVersion":"bad"}""")) {
-            checkFallback(input)
+    fun `invalid documents and schema versions are preserved`() {
+        val versions = listOf("0", "-1", "2147483648", "1.5", "1e1", "true", "null", "[]", "{}", "\"2\"")
+        val documents = listOf("", "{", "null", "[]", """{"other":true}""", """{"schemaVersion":"bad"}""")
+        for (input in documents + versions.map { """{"schemaVersion":$it}""" }) {
+            Files.writeString(file, input)
+            assertEquals(TslModConfig(), TslModConfig.load(file))
+            assertEquals(input, Files.readString(file))
         }
     }
 
@@ -62,8 +65,8 @@ class TslModConfigTest {
         val next = old.copy(showClosedHudAlert = false, showTimestamps = true, ctrlClickCopy = false)
         next.save(file)
         assertEquals(next, TslModConfig.load(file))
-        val json = com.google.gson.JsonParser.parseString(Files.readString(file)).asJsonObject
-        assertEquals(com.google.gson.JsonParser.parseString(extra), json["other"])
+        val json = JsonParser.parseString(Files.readString(file)).asJsonObject
+        assertEquals(JsonParser.parseString(extra), json["other"])
     }
 
     @Test
@@ -76,14 +79,64 @@ class TslModConfigTest {
     fun `cannot overwrite a damaged file from settings`() {
         for (bad in listOf("{", "null", "[]")) {
             Files.writeString(file, bad)
-            org.junit.jupiter.api.assertThrows<java.io.IOException> { TslModConfig().save(file) }
+            assertThrows(IOException::class.java) { TslModConfig().save(file) }
             assertEquals(bad, Files.readString(file))
         }
     }
 
-    private fun checkFallback(input: String) {
-        Files.writeString(file, input)
-        assertEquals(TslModConfig(1), TslModConfig.load(file))
-        assertEquals(input, Files.readString(file))
+    @Test
+    fun `parallel first loads create one default config including missing directories`() {
+        val nested = directory.resolve("config/tslmod.json")
+        val gate = CyclicBarrier(2)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val readers = List(2) {
+                pool.submit<TslModConfig> {
+                    gate.await(5, TimeUnit.SECONDS)
+                    TslModConfig.load(nested)
+                }
+            }
+            readers.forEach { assertEquals(TslModConfig(), it.get(10, TimeUnit.SECONDS)) }
+        } finally {
+            pool.shutdownNow()
+        }
+        assertEquals(TslModConfig(), TslModConfig.load(nested))
+        assertTrue(Files.readString(nested).contains("\"schemaVersion\": 1"))
+    }
+
+    @EnabledOnOs(OS.LINUX, OS.MAC)
+    @Test
+    fun `first load retries a claimed path without replacing it`() {
+        // 悬空链接保证首次读报缺失、CREATE_NEW 报已存在、重读仍报缺失，无需赌线程时序。
+        Files.createSymbolicLink(file, directory.resolve("absent"))
+        assertThrows(NoSuchFileException::class.java) { TslModConfig.load(file) }
+        assertTrue(Files.isSymbolicLink(file))
+    }
+
+    @Test
+    fun `client initialization resets previously loaded config on IO failure`() {
+        TslModConfig(7).save(file)
+        TslModClient.loadConfig(file)
+        assertEquals(TslModConfig(7), TslModClient.config)
+        assertThrows(IOException::class.java) { TslModConfig.load(directory) }
+        TslModClient.loadConfig(directory)
+        assertEquals(TslModConfig(), TslModClient.config)
+        assertTrue(Files.isDirectory(directory))
+    }
+
+    @Test
+    fun `invalid UTF-8 uses defaults without changing bytes`() {
+        val invalid = byteArrayOf(0xc3.toByte(), 0x28)
+        Files.write(file, invalid)
+        assertEquals(TslModConfig(), TslModConfig.load(file))
+        assertArrayEquals(invalid, Files.readAllBytes(file))
+    }
+
+    @Test
+    fun `maximum schema version and unknown fields survive load`() {
+        val json = """{"schemaVersion":2147483647,"extra":42}"""
+        Files.writeString(file, json)
+        assertEquals(TslModConfig(Int.MAX_VALUE), TslModConfig.load(file))
+        assertEquals(json, Files.readString(file))
     }
 }

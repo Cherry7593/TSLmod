@@ -21,6 +21,17 @@ public interface ChatComponentTabAccessor {
     @Accessor("allMessages")
     List<GuiMessage> tslmod$allMessages();
 
+    @Accessor("trimmedMessages")
+    List<GuiMessage.Line> tslmod$trimmedMessages();
+
+    @Invoker("getLineHeight")
+    int tslmod$lineHeight();
+
+    //? if <26.1 {
+    /*@Invoker("isChatHidden")
+    boolean tslmod$isChatHidden();
+    *///?}
+
     @Accessor("chatScrollbarPos")
     int tslmod$scrollPos();
 

@@ -17,6 +17,16 @@ class ChatTabLayoutTest {
     private fun rightEdge(row: ChatTabLayout.Row): Int =
         maxOf(row.tabs.lastOrNull()?.let { it.x + it.width } ?: 0, row.nextArrowX?.plus(ARROW_WIDTH) ?: 0)
 
+    @Test fun `settings panel uses the same bounds for drawing toggles and hit testing`() {
+        for (w in listOf(130, 320, 1920)) {
+            val p = ChatTabLayout.SettingsPanel(w, 240, 5)
+            assertTrue(p.left >= ChatTabLayout.EDGE && p.right <= w)
+            assertTrue(p.bottom < ChatTabLayout.rowTop(240)); assertNull(p.rowAt(p.left + 3.0, p.top + 2.0))
+            for (i in 0..4) assertEquals(i, p.rowAt(p.right - 1.0, p.switchY(i).toDouble()))
+            assertNull(p.rowAt(p.right.toDouble(), p.switchY(0).toDouble())); assertNull(p.rowAt(p.left.toDouble(), p.bottom - 1.0))
+        }
+    }
+
     @Test
     fun `row sits between vanilla messages and input box`() {
         val h = 240
@@ -74,6 +84,23 @@ class ChatTabLayoutTest {
             assertTrue(rightEdge(row) <= 2 + max) { "tabs=$tabs max=$max row=$row" }
             if (selected >= 0) assertTrue(selected in row.firstShown..row.lastShown)
             assertTrue(row.tabs.all { it.labelWidth >= 0 })
+        }
+    }
+
+    @Test
+    fun `mention and unread reserve separate spaces including when red badge is hidden`() {
+        fun placed(red: Int) = ChatTabLayout.arrange(listOf(TabSize(20, red, mentionWidth = 15)), 0, 0, 120).tabs.single()
+        assertEquals(20 + PAD * 2 + ChatTabLayout.BADGE_GAP + 15, placed(0).width)
+        assertEquals(placed(0).width + ChatTabLayout.BADGE_GAP + 9, placed(9).width)
+    }
+
+    @Test
+    fun `busy selected tab never collides with fixed controls on narrow pages`() {
+        val tabs = List(7) { TabSize(60, 23, mentionWidth = 30) }
+        for (max in 1..120) {
+            val row = ChatTabLayout.arrange(tabs, 3, 0, max)
+            assertTrue(rightEdge(row) <= max, "max=$max row=$row")
+            if (max >= 100) assertEquals(3, row.tabs.single().index)
         }
     }
 

@@ -5,6 +5,7 @@
   "client": [
     "ChatScreenAccessor",
     "CommandSuggestionsAccessor",
+    "ChatMentionSuggestionsMixin",
     "ChatScreenTabRouteMixin",
     "ChatComponentTabMixin",
     "ChatComponentTabAccessor"

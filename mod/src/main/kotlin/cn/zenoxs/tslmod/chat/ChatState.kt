@@ -20,6 +20,10 @@ class ChatState {
     val recentPeer: String? get() = peers.firstOrNull { it.latest != null }?.name
     private val pmUnread = mutableMapOf<String?, Int>() // null is a legacy PM with no peer metadata.
 
+    private val mentions = mutableMapOf<String, Int>()
+    fun mentionCount(id: String): Int = mentions[id] ?: 0
+    val totalMentions: Int get() = mentions.values.sum()
+
     private var roster: Map<String, String>? = null
     private var pendingRoster: MutableMap<String, String>? = null
     // Keep the published list immutable and reuse it between render frames.
@@ -53,11 +57,11 @@ class ChatState {
     private val pendingHistory = mutableMapOf<String, LinkedHashMap<String, ChatLine>>()
     private val order = compareBy(ChatLine::timestamp) // Stable for rows in the same millisecond.
 
-    fun accept(packet: Packet, browsing: Boolean = true) {
+    fun accept(packet: Packet, browsing: Boolean = true, self: String? = null, plainText: (ChatLine) -> String? = { null }) {
         when (packet) {
-            is Packet.OnlinePlayers -> if (ready && channels.any { it.id == "pm" }) acceptOnline(packet)
+            is Packet.OnlinePlayers -> if (ready) acceptOnline(packet) // Also feeds @ completion on servers without PM.
             is Packet.State -> acceptState(packet)
-            is Packet.Message -> if (subscribed(packet.channel)) acceptLive(packet.channel, packet.line, browsing)
+            is Packet.Message -> if (subscribed(packet.channel)) acceptLive(packet.channel, packet.line, browsing, self, plainText)
             is Packet.History -> if (packet.channel != "pm" && subscribed(packet.channel)) acceptHistory(packet)
         }
     }
@@ -75,17 +79,19 @@ class ChatState {
         }
         if (!p.last) { pendingState = batch; return }
 
+        val hadPm = channels.any { it.id == "pm" }
         channels = batch.rows.values.toList(); activeChannel = p.activeChannel; pmTarget = p.pmTarget; ready = true
         val confirmed = pmTarget?.let { "pm:$it" } ?: activeChannel
         val allowed = batch.rows.keys
         if (confirmed.equals(pendingSwitch, true) || pendingSwitch?.substringBefore(':') !in allowed) pendingSwitch = null
         visible.keys.retainAll(allowed)
+        mentions.keys.removeIf { batch.rows[it]?.muted != false }
         pendingHistory.keys.removeIf { batch.rows[it]?.muted != false }
-        if ("pm" !in allowed) { peers.clear(); contacts = emptyList(); pmUnread.clear(); clearRoster() }
-        if (selected != "all" && selected.substringBefore(':') !in allowed) select("all")
+        if (hadPm && "pm" !in allowed) { peers.clear(); contacts = emptyList(); pmUnread.clear(); clearRoster() }
+        if (selected != "all" && selected.substringBefore(':') !in allowed) selected = "all" // Fallback is not an explicit read of other channels.
     }
 
-    private fun acceptLive(id: String, line: ChatLine, browsing: Boolean) {
+    private fun acceptLive(id: String, line: ChatLine, browsing: Boolean, self: String?, plainText: (ChatLine) -> String?) {
         val buffer = visible.getOrPut(id) { linkedMapOf() }
         val previous = buffer[line.messageId]
         if (previous != null) {
@@ -93,6 +99,8 @@ class ChatState {
             if (!previous.live) buffer[line.messageId] = previous.copy(line = line, live = true)
             return
         }
+        if (id != "pm" && (!browsing || !matches(selected, id, line)) && self != null && !self.equals(line.senderName, true) &&
+            plainText(line)?.let { ChatMentions.contains(it, self) } == true) mentions.merge(id, 1, Int::plus)
         val unread = !browsing || selected == "all" || !matches(selected, id, line)
         if (id == "pm") {
             line.pmPeer?.let { remember(it, line.timestamp) }
@@ -165,6 +173,7 @@ class ChatState {
     }
 
     fun markSelectedRead() {
+        if (selected == "all") mentions.clear() else mentions.remove(selected)
         when {
             selected == "pm" -> pmUnread.clear()
             selected.startsWith("pm:") -> pmUnread.remove(selected.substringAfter(':').lowercase())
@@ -188,7 +197,7 @@ class ChatState {
     }
 
     fun awaitSnapshot() {
-        ready = false; pendingSwitch = null; clearRoster()
+        ready = false; pendingSwitch = null; clearRoster(); mentions.clear()
         discardPartial()
     }
 

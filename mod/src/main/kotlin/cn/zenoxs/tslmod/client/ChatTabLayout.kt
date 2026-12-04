@@ -20,12 +20,32 @@ object ChatTabLayout {
     const val ARROW_WIDTH = 11
     /** 页签区与右侧“发往”提示之间至少留的空。 */
     const val CHIP_GAP = 6
+    const val SETTINGS_ROW = 15
+    class SettingsPanel(width: Int, height: Int, private val count: Int) {
+        val right = width - EDGE
+        val left = maxOf(EDGE, right - 138)
+        val bottom = rowTop(height) - 2
+        val top = bottom - (count + 1) * SETTINGS_ROW - 2
+        fun contains(x: Double, y: Double) = x >= left && x < right && y >= top && y < bottom
+        fun switchY(index: Int) = top + 1 + (index + 1) * SETTINGS_ROW
+        fun rowAt(x: Double, y: Double): Int? {
+            val start = switchY(0)
+            if (!contains(x, y) || y < start) return null
+            return ((y.toInt() - start) / SETTINGS_ROW).takeIf { it in 0 until count }
+        }
+    }
+
+    const val GEAR_WIDTH = 15
+    fun gearX(screenWidth: Int) = screenWidth - EDGE - GEAR_WIDTH
 
     fun rowTop(screenHeight: Int): Int = screenHeight - ROW_BOTTOM_OFFSET - ROW_HEIGHT
     fun accentY(screenHeight: Int): Int = screenHeight - ROW_BOTTOM_OFFSET
 
     /** 一个页签的测量结果：标签文字宽度、未读徽标宽度（0 表示不显示）。 */
-    data class TabSize(val labelWidth: Int, val badgeWidth: Int = 0)
+    data class TabSize(val labelWidth: Int, val badgeWidth: Int = 0, val mentionWidth: Int = 0) {
+        val marksWidth get() = (if (badgeWidth > 0) BADGE_GAP + badgeWidth else 0) +
+            (if (mentionWidth > 0) BADGE_GAP + mentionWidth else 0)
+    }
 
     /** 摆好的页签：[labelWidth] 是标签文字可用的最大宽度，超出时由绘制方截断加省略号。 */
     data class Placed(val index: Int, val x: Int, val width: Int, val labelWidth: Int)
@@ -47,7 +67,7 @@ object ChatTabLayout {
     }
 
     private fun width(t: TabSize, labelCap: Int): Int =
-        PAD + minOf(t.labelWidth, labelCap) + (if (t.badgeWidth > 0) BADGE_GAP + t.badgeWidth else 0) + PAD
+        PAD + minOf(t.labelWidth, labelCap) + t.marksWidth + PAD
 
     private fun span(tabs: List<TabSize>, from: Int, to: Int, labelCap: Int): Int =
         (from..to).sumOf { width(tabs[it], labelCap) } + GAP * (to - from)
@@ -87,7 +107,8 @@ object ChatTabLayout {
             // 连选中页签都放不下（极窄窗口）：再压缩它的标签，最少留 0。
             val p = row.tabs.single()
             val over = need(lo, hi) - maxWidth
-            val label = (p.labelWidth - over).coerceAtLeast(0)
+            if (over > p.labelWidth) return Row(emptyList()) // 固定按钮优先；连徽标和箭头都放不下。
+            val label = p.labelWidth - over
             val shrunk = p.copy(width = p.width - (p.labelWidth - label), labelWidth = label)
             val next = row.nextArrowX?.let { shrunk.x + shrunk.width + GAP }
             return row.copy(tabs = listOf(shrunk), nextArrowX = next)

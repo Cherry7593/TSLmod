@@ -1,6 +1,7 @@
 package cn.zenoxs.tslmod.client
 
 import cn.zenoxs.tslmod.client.mixin.ChatScreenAccessor
+import com.mojang.blaze3d.platform.InputConstants
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.components.EditBox
@@ -71,8 +72,14 @@ internal class ChatPmMenu(private val screen: ChatScreen, font: Font) {
     fun scroll(f: PmPopup.Frame, x: Double, y: Double, dy: Double) = popup.scroll(f, x, y, dy)
 
     fun click(f: PmPopup.Frame, event: MouseButtonEvent): Boolean {
-        val action = popup.click(f, event.x(), event.y(), event.button()) ?: return false
-        if (f.mode == PmPopup.Mode.PICKER && event.y() < f.bodyY && event.button() == 0) {
+        // Normalize GLFW/SDL buttons before crossing into the version-independent popup model.
+        val button = when (event.button()) {
+            InputConstants.MOUSE_BUTTON_LEFT -> 0
+            InputConstants.MOUSE_BUTTON_MIDDLE -> 2
+            else -> -1
+        }
+        val action = popup.click(f, event.x(), event.y(), button) ?: return false
+        if (f.mode == PmPopup.Mode.PICKER && event.y() < f.bodyY && button == 0) {
             positionSearch(f); search.mouseClicked(event, false)
         }
         apply(action)

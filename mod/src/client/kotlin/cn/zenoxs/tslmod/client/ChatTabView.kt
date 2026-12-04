@@ -1,6 +1,8 @@
 package cn.zenoxs.tslmod.client
 
+import cn.zenoxs.tslmod.chat.ChatLine
 import cn.zenoxs.tslmod.client.mixin.ChatComponentTabAccessor
+import net.minecraft.ChatFormatting
 import com.google.gson.JsonParser
 import com.mojang.serialization.JsonOps
 import net.minecraft.client.Minecraft
@@ -32,7 +34,7 @@ object ChatTabView {
     private const val MAX_MESSAGES = 100
     private const val CACHE_SIZE = 1024
 
-    private data class Entry(val id: String, val json: String)
+    private data class Entry(val id: String, val json: String, val timestamp: Long)
 
     private var tab: ChatComponent? = null
     private var shownTab: String? = null
@@ -53,19 +55,23 @@ object ChatTabView {
 
     /** 收到频道包或选中页签变化后由父模块调用。只追加新行时保留滚动位置，否则整体重建。 */
     @JvmStatic
-    fun refresh() {
+    fun refresh() = refresh(forceRebuild = false)
+
+    fun presentationChanged() = refresh(forceRebuild = true)
+
+    private fun refresh(forceRebuild: Boolean) {
         val state = ChatTabs.state
         val id = state.selected
-        if (!state.ready || id == ALL) {
+        if (!TslModClient.config.chatTabsEnabled || !state.ready || id == ALL) {
             clear()
             return
         }
         val lines = state.lines(id)
         val window = if (lines.size > MAX_MESSAGES) lines.subList(lines.size - MAX_MESSAGES, lines.size) else lines
-        val entries = window.map { Entry(it.messageId, it.componentJson) }
+        val entries = window.map { Entry(it.messageId, it.componentJson, it.timestamp) }
         val chat = tab ?: ChatComponent(Minecraft.getInstance()).also { tab = it }
         syncFilter(chat)
-        val from = if (id == shownTab) appendFrom(shown, entries) else -1
+        val from = if (!forceRebuild && id == shownTab) appendFrom(shown, entries) else -1
         if (from < 0) {
             rebuild(chat, id, entries)
         } else {
@@ -78,7 +84,7 @@ object ChatTabView {
     fun route(vanilla: ChatComponent): ChatComponent {
         val state = ChatTabs.state
         val id = state.selected
-        if (!state.ready || id == ALL || !ChatTabs.chatOpen()) return vanilla
+        if (!TslModClient.config.chatTabsEnabled || !state.ready || id == ALL || !ChatTabs.chatOpen()) return vanilla
         if (id != shownTab) refresh()
         val chat = tab
         if (chat == null || id != shownTab) return vanilla
@@ -147,7 +153,10 @@ object ChatTabView {
 
     /** 外观与原版服务端系统消息一致（ChatListener 收到系统消息时用的来源与标签）。 */
     private fun message(entry: Entry): GuiMessage {
-        val content = component(entry)
+        val body = component(entry.id, entry.json) ?: Component.literal("[频道消息无法显示，请查看综合]")
+        val content = if (TslModClient.config.showTimestamps) Component.empty()
+            .append(Component.literal(ChatCopyLayout.timestamp(entry.timestamp)).withStyle(ChatFormatting.GRAY))
+            .append(body) else body
         //? if >=26.1 {
         return GuiMessage(guiTicks(), content, null, GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.systemSinglePlayer())
         //?} else {
@@ -156,15 +165,25 @@ object ChatTabView {
         *///?}
     }
 
-    private fun component(entry: Entry): Component {
-        decoded[entry.id]?.let { (json, component) -> if (json == entry.json) return component }
-        val component = decode(entry.json)
-        decoded[entry.id] = entry.json to component
-        return component
+    fun plainText(line: ChatLine): String? = component(line.messageId, line.componentJson)?.plainOrNull()
+
+    private fun Component.plainOrNull(): String? = try { string } catch (_: RuntimeException) { null }
+
+    internal fun copyBody(chat: ChatComponent, message: GuiMessage): String? {
+        if (chat !== tab) return message.content().plainOrNull()
+        // 原版队列最新在前，shown 最新在后；取原文，不靠字符串匹配去除时间戳。
+        val index = (chat as ChatComponentTabAccessor).`tslmod$allMessages`().indexOfFirst { it === message }
+        val entry = shown.getOrNull(shown.lastIndex - index) ?: return null
+        return component(entry.id, entry.json)?.plainOrNull()
+    }
+
+    private fun component(id: String, json: String): Component? {
+        decoded[id]?.let { (cached, component) -> if (json == cached) return component }
+        return decode(json)?.also { decoded[id] = json to it }
     }
 
     /** 用当前连接的注册表解码，与原版收包时的 registry-aware ComponentSerialization.CODEC 相同。 */
-    private fun decode(json: String): Component = try {
+    private fun decode(json: String): Component? = try {
         val element = JsonParser.parseString(json)
         val registries = Minecraft.getInstance().connection?.registryAccess()
         val result = if (registries != null) {
@@ -172,9 +191,9 @@ object ChatTabView {
         } else {
             ComponentSerialization.CODEC.parse(JsonOps.INSTANCE, element)
         }
-        result.result().orElseGet { Component.literal("[频道消息无法显示，请查看综合]") }
+        result.result().orElse(null)
     } catch (_: RuntimeException) {
-        Component.literal("[频道消息无法显示，请查看综合]")
+        null
     }
 
     /** 26.x 聊天受限时原版按来源过滤可见消息，分栏沿用原版当前的过滤器。 */
@@ -194,7 +213,7 @@ object ChatTabView {
         /*true
         *///?}
 
-    private fun vanillaChat(): ChatComponent =
+    internal fun vanillaChat(): ChatComponent =
         //? if >=26.2 {
         Minecraft.getInstance().gui.hud.chat
         //?} else {

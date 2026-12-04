@@ -29,8 +29,8 @@ class ChatSession<C : Any>(private val clearView: () -> Unit) {
 
     fun receivingFrom(connection: C?) = connection != null && connection === owner && advertised && greeted
 
-    fun accept(packet: Packet, browsing: Boolean, requestOnline: () -> Unit) {
-        state.accept(packet, browsing)
+    fun accept(packet: Packet, browsing: Boolean, self: String? = null, plainText: (ChatLine) -> String? = { null }, requestOnline: () -> Unit) {
+        state.accept(packet, browsing, self, plainText)
         if (state.ready && !requestedInitialOnline) {
             requestedInitialOnline = true // No retry loop if an old server ignores this request.
             requestOnline()

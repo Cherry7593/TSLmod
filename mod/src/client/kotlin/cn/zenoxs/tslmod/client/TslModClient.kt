@@ -12,20 +12,30 @@ object TslModClient : ClientModInitializer {
     var config = TslModConfig()
         private set
 
+    private val file get() = FabricLoader.getInstance().configDir.resolve("tslmod.json")
+
+    fun updateConfig(next: TslModConfig): Boolean = try {
+        next.save(file)
+        config = next
+        true
+    } catch (e: IOException) {
+        logger.warn("无法保存配置 {}，保留现有设置", file, e)
+        false
+    }
+
     override fun onInitializeClient() {
         val loader = FabricLoader.getInstance()
         val version = loader.getModContainer("tslmod").get().metadata.version.friendlyString
-        val file = loader.configDir.resolve("tslmod.json")
         config = try {
             TslModConfig.load(file)
         } catch (e: IOException) {
             logger.warn("无法读取或创建配置 {}，使用默认值", file, e)
             TslModConfig()
         }
-        if (config.chatTabsEnabled) {
-            ChatTabs.install(version)
-            ChatTabUi.install()
-        }
+        // Protocol discovery must work even if the user enables tabs mid-session.
+        ChatTabs.install(version)
+        ChatTabUi.install()
+        ChatAlertHud.install()
         logger.info("TSLmod {} 已启动", version)
     }
 }

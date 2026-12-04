@@ -57,9 +57,9 @@ object ChatTabs {
             if (session.receivingFrom(ctx.client().connection)) {
                 val packet = ChatCodec.decode(payload.bytes)
                 if (packet == null) state.discardPartial() else {
-                    val browsing = chatOpen()
-                    session.accept(packet, browsing, ::refreshOnline)
-                    if (packet is Packet.State && state.channels.none { it.id == "pm" }) ChatTabUi.closePopup()
+                    val browsing = TslModClient.config.chatTabsEnabled && chatOpen()
+                    session.accept(packet, browsing, ctx.client().user.name, ChatTabView::plainText, ::refreshOnline)
+                    if (packet is Packet.State && state.channels.none { it.id == "pm" }) ChatTabUi.closePmPopup()
                     if (browsing) ChatTabView.refresh()
                 }
             }

@@ -1,6 +1,7 @@
 package cn.zenoxs.tslmod
 
 import cn.zenoxs.tslmod.client.TslModClient
+import com.google.gson.JsonParser
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -25,10 +26,8 @@ class TslModConfigTest {
 
     @Test
     fun `saved configuration can be read back`() {
-        val config = TslModConfig(2)
-        Files.writeString(file, "old contents that must be completely replaced")
+        val config = TslModConfig(2, chatTabsEnabled = false, showUnreadBadge = false)
         config.save(file)
-        assertEquals("{\n  \"schemaVersion\": 2\n}\n", Files.readString(file))
         assertEquals(config, TslModConfig.load(file))
     }
 
@@ -40,6 +39,48 @@ class TslModConfigTest {
             Files.writeString(file, input)
             assertEquals(TslModConfig(), TslModConfig.load(file))
             assertEquals(input, Files.readString(file))
+        }
+    }
+
+    @Test
+    fun `legacy config enables both flags without rewriting`() {
+        val input = """{"schemaVersion":2}"""
+        Files.writeString(file, input)
+        assertEquals(TslModConfig(2, true, true), TslModConfig.load(file))
+        assertEquals(input, Files.readString(file))
+    }
+
+    @Test
+    fun `flags are independent and must be booleans`() {
+        Files.writeString(file, """{"chatTabsEnabled":false,"showUnreadBadge":"false"}""")
+        assertEquals(TslModConfig(1, false, true), TslModConfig.load(file))
+    }
+
+    @Test
+    fun `changing settings preserves nested unknown keys and legacy schema`() {
+        val extra = """{"array":[false,3,null],"text":"未知","empty":null}"""
+        Files.writeString(file, """{"schemaVersion":7,"other":$extra,"chatTabsEnabled":false,"showUnreadBadge":false}""")
+        val old = TslModConfig.load(file)
+        assertEquals(TslModConfig(7, false, false, true, false, true), old)
+        val next = old.copy(showClosedHudAlert = false, showTimestamps = true, ctrlClickCopy = false)
+        next.save(file)
+        assertEquals(next, TslModConfig.load(file))
+        val json = JsonParser.parseString(Files.readString(file)).asJsonObject
+        assertEquals(JsonParser.parseString(extra), json["other"])
+    }
+
+    @Test
+    fun `mistyped new flags use their individual defaults`() {
+        Files.writeString(file, """{"showClosedHudAlert":null,"showTimestamps":1,"ctrlClickCopy":"false"}""")
+        assertEquals(TslModConfig(), TslModConfig.load(file))
+    }
+
+    @Test
+    fun `cannot overwrite a damaged file from settings`() {
+        for (bad in listOf("{", "null", "[]")) {
+            Files.writeString(file, bad)
+            assertThrows(IOException::class.java) { TslModConfig().save(file) }
+            assertEquals(bad, Files.readString(file))
         }
     }
 
@@ -59,7 +100,8 @@ class TslModConfigTest {
         } finally {
             pool.shutdownNow()
         }
-        assertEquals("{\n  \"schemaVersion\": 1\n}\n", Files.readString(nested))
+        assertEquals(TslModConfig(), TslModConfig.load(nested))
+        assertTrue(Files.readString(nested).contains("\"schemaVersion\": 1"))
     }
 
     @EnabledOnOs(OS.LINUX, OS.MAC)

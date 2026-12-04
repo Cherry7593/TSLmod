@@ -11,6 +11,7 @@
       { "adapter": "kotlin", "value": "cn.zenoxs.tslmod.client.TslModClient" }
     ]
   },
+  "mixins": [{"config": "tslmod.chat.mixins.json", "environment": "client"}],
   "depends": {
     "fabricloader": ">=${loader}",
     "minecraft": "${mc}",

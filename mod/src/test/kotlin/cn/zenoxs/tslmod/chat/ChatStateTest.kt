@@ -1,0 +1,163 @@
+package cn.zenoxs.tslmod.chat
+
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class ChatStateTest {
+    private val s = ChatState()
+    private fun ch(id: String, muted: Boolean = false) = Channel(id, id, "#099999", muted, true)
+    private fun snapshot(vararg ids: String) = s.accept(Packet.State("global", null, ids.map { ch(it) }, true, true))
+    private fun row(id: Int, peer: String? = null) = ChatLine("m$id", id.toLong(), "sender", "{}", peer)
+    private fun live(id: String, n: Int, peer: String? = null) = s.accept(Packet.Message(id, row(n, peer)))
+    private fun history(id: String, first: Boolean, last: Boolean, vararg ns: Int) = s.accept(Packet.History(id, ns.map { row(it) }, first, last))
+    private fun ids(id: String) = s.lines(id).map { it.messageId }
+
+    @Test fun `only matching complete snapshot publishes authority`() {
+        val start = Packet.State("pm", "Alex", listOf(ch("pm")), true, false)
+        val end = start.copy(first = false, last = true, channels = listOf(ch("town")))
+        s.accept(end); s.accept(start); live("town", 1); assertFalse(s.ready)
+        s.accept(end.copy(pmTarget = "Other")); s.accept(end); assertFalse(s.ready)
+        s.accept(start); s.accept(end.copy(channels = start.channels)); s.accept(end); assertFalse(s.ready)
+        s.accept(start); s.accept(end)
+        assertEquals(listOf("pm", "town"), s.channels.map { it.id }); assertEquals("Alex", s.pmTarget); assertTrue(s.ready)
+        s.select("town"); s.select("unknown"); assertEquals("town", s.selected); assertEquals("pm", s.activeChannel)
+        s.accept(start); assertEquals(2, s.channels.size)
+        s.accept(Packet.State("town", null, emptyList(), true, true)); assertEquals("all", s.selected)
+        assertEquals("town", s.activeChannel); assertNull(s.pmTarget); assertTrue(s.lines("town").isEmpty())
+    }
+
+    @Test fun `custom channels retain server order and independent state across hot reloads`() {
+        val rows = listOf("trade", "party_1", "mini-game", "help", "pm", "lobby").map { ch(it) }
+        val start = Packet.State("lobby", null, rows.take(3), true, false)
+        s.accept(start); live("trade", 1); assertFalse(s.ready)
+        s.accept(start.copy(channels = rows.drop(3), first = false, last = true))
+        assertEquals(rows, s.channels); assertEquals("lobby", s.activeChannel)
+        live("trade", 2); live("party_1", 3); history("trade", true, true, 1, 2)
+        assertEquals(listOf("m1", "m2"), ids("trade")); assertEquals(1, s.unread("trade"))
+        s.select("trade"); assertEquals(0, s.unread("trade")); assertEquals(1, s.unread("party_1"))
+
+        history("trade", true, false, 4); history("party_1", true, false, 5)
+        val changed = listOf(ch("party_1", muted = true).copy(label = "队伍", color = "#123456", canSpeak = false), ch("help"))
+        val reload = Packet.State("help", null, changed, true, true)
+        s.accept(reload); assertEquals(changed, s.channels); assertEquals("all", s.selected)
+        live("trade", 6); live("party_1", 7); s.select("trade"); assertEquals("all", s.selected)
+        s.accept(start.copy(channels = rows, last = true))
+        history("trade", false, true, 8); history("party_1", false, true, 9)
+        assertTrue(ids("trade").isEmpty()); assertEquals(listOf("m3"), ids("party_1"))
+        assertEquals(1, s.unread("party_1")); assertEquals(0, s.unread("trade"))
+    }
+
+    @Test fun `incomplete oversized metadata does not replace the current catalog`() {
+        snapshot("trade")
+        val label = "x".repeat(16_384) // Each fragment fits the wire limit; the entire sequence need not.
+        repeat(100) { i ->
+            s.accept(Packet.State("lobby", null, listOf(ch("ch$i").copy(label = label)), i == 0, i == 99))
+        }
+        assertEquals(listOf("trade"), s.channels.map(Channel::id))
+        snapshot("lobby"); assertEquals(listOf("lobby"), s.channels.map(Channel::id))
+    }
+
+    @Test fun `history is atomic per channel and merges overlapping live lines without unread replay`() {
+        snapshot("local", "global", "town"); s.select("town")
+        history("local", false, true, 0); history("local", true, false, 99); history("local", true, false, 1, 2)
+        history("global", true, false, 5); live("local", 3); live("local", 3); live("local", 4)
+        assertEquals(listOf("m3", "m4"), ids("local")); assertEquals(2, s.unread("local"))
+        history("local", false, true, 2, 3); history("global", false, true, 6)
+        assertEquals(listOf("m1", "m2", "m3", "m4"), ids("local")); assertEquals(listOf("m5", "m6"), ids("global"))
+        live("local", 1); assertEquals(2, s.unread("local")); assertEquals(0, s.unread("global"))
+        s.select("local"); assertEquals(0, s.unread("local")); live("local", 7); assertEquals(0, s.unread("local"))
+    }
+
+    @Test fun `revocation discards even staged history and forgotten PM peers`() {
+        snapshot("pm", "town", "global"); s.select("global"); live("pm", 1, "Alex"); live("pm", 2, "Bob")
+        assertEquals(listOf("m1"), ids("pm:alex")); assertEquals("Bob", s.recentPeer); assertEquals(2, s.unread("pm"))
+        s.select("pm:Alex"); assertEquals(1, s.unread("pm")); live("town", 3); history("town", true, false, 4)
+        snapshot("global"); live("town", 6); history("town", false, true, 5); snapshot("pm", "town", "global")
+        assertNull(s.recentPeer); assertTrue(s.lines("pm").isEmpty()); assertEquals(0, s.unread("town")); assertEquals("all", s.selected)
+        assertTrue(s.lines("town").isEmpty()); assertTrue(s.lines("all").isEmpty())
+    }
+
+    @Test fun `mute retains displayed rows but stops incoming data while read-only can still receive`() {
+        snapshot("global", "local"); s.select("local"); live("global", 1)
+        history("global", true, false, 2)
+        s.accept(Packet.State("global", null, listOf(ch("global", muted = true), ch("local")), true, true))
+        live("global", 3); history("global", true, true, 4)
+        s.accept(Packet.State("global", null, listOf(ch("global").copy(canSpeak = false), ch("local")), true, true))
+        history("global", false, true, 5); live("global", 6)
+        assertEquals(listOf("m1", "m6"), ids("global")); assertEquals(2, s.unread("global"))
+        history("global", true, true, 7); history("global", true, true)
+        assertEquals(listOf("m1", "m6"), ids("global")); s.select("all"); assertEquals(2, s.unread("global"))
+        s.select("global"); assertEquals(0, s.unread("global"))
+    }
+
+    @Test fun `all and closed chat preserve individual badges until that channel is viewed`() {
+        snapshot("global", "local"); live("local", 1); assertEquals(1, s.unread("local"))
+        s.select("local"); assertEquals(0, s.unread("local"))
+        s.accept(Packet.Message("local", row(2)), browsing = false)
+        assertEquals(1, s.unread("local")); s.markSelectedRead(); assertEquals(0, s.unread("local"))
+    }
+
+    @Test fun `invalid packet aborts partial snapshots without touching published state`() {
+        snapshot("global"); history("global", true, false, 1)
+        s.accept(Packet.State("local", null, listOf(ch("local")), true, false)); s.discardPartial()
+        history("global", false, true, 2); s.accept(Packet.State("local", null, emptyList(), false, true))
+        assertTrue(s.lines("global").isEmpty()); assertEquals("global", s.activeChannel)
+    }
+
+    @Test fun `contact order uses message time rather than delivery or browsing order`() {
+        snapshot("pm"); live("pm", 50, "Alex"); live("pm", 100, "Bo"); live("pm", 1, "ALEX")
+        s.select("pm:alex"); assertEquals("pm:Alex", s.selected)
+        s.select("pm:New"); s.select("pm:invalid name"); assertEquals("pm:New", s.selected)
+        assertEquals(listOf("Bo", "Alex", "New"), s.contacts); assertEquals("Bo", s.recentPeer)
+        repeat(10) { live("pm", 200 + it, "P$it") }
+        assertEquals((9 downTo 0).map { "P$it" }, s.contacts.take(10))
+        assertEquals(listOf("Bo", "Alex", "New"), s.contacts.drop(10))
+        s.select("pm:Fresh"); assertTrue("Fresh" in s.contacts)
+        snapshot("local"); s.select("pm:Fresh"); assertTrue(s.contacts.isEmpty()); assertEquals("all", s.selected)
+    }
+
+    @Test fun `PM unread survives cache eviction and closing one contact leaves others unread`() {
+        snapshot("pm"); repeat(120) { live("pm", it, "Alex") }; live("pm", 120, "Bob"); live("pm", 120, "BOB")
+        assertEquals(100, s.lines("pm").size); assertEquals(120, s.unread("pm:ALEX")); assertEquals(121, s.unread("pm"))
+        s.select("pm:bob"); s.accept(Packet.Message("pm", row(121, "BoB")), browsing = false)
+        s.closeContact("BOB"); assertEquals("pm", s.selected); assertEquals(120, s.unread("pm")); assertEquals(0, s.unread("pm:bob"))
+        assertEquals(listOf("Alex"), s.contacts); live("pm", 122, "Bob"); assertEquals("Bob", s.contacts.first())
+        s.select("pm"); assertEquals(0, s.unread("pm:Alex")); assertEquals(0, s.unread("pm"))
+    }
+
+    @Test fun `stale confirmation cannot send a private draft after a throttled switch back`() {
+        fun ack(name: String) = s.accept(Packet.State("pm", name, listOf(ch("pm")), true, true))
+        ack("Alex"); s.select("pm:Alex"); assertNull(s.pmBlock())
+        s.select("pm:Bob"); s.switchSent("pm:Bob")
+        s.select("pm:Alex") // No switchSent: the second request did not pass SendBudget.
+        assertEquals(ChatState.PmBlock.UNCONFIRMED, s.pmBlock())
+        ack("Bob"); assertEquals(ChatState.PmBlock.UNCONFIRMED, s.pmBlock())
+        s.switchSent("pm:Alex"); ack("Alex"); assertNull(s.pmBlock())
+        s.accept(Packet.OnlinePlayers(emptyList(), true, true))
+        for (view in listOf("pm:Alex", "pm", "all")) {
+            s.select(view); assertEquals(ChatState.PmBlock.OFFLINE, s.pmBlock())
+        }
+        s.awaitSnapshot(); assertNull(s.pmBlock())
+    }
+
+    @Test fun `online roster commits complete bounded snapshots only`() {
+        fun online(first: Boolean, last: Boolean, vararg names: String) = s.accept(Packet.OnlinePlayers(names.toList(), first, last))
+        snapshot("pm"); online(false, true, "Orphan"); assertNull(s.isOnline("Orphan"))
+        online(true, false, "Stale"); online(true, false, "Alex"); online(false, true, "ALEX", "Bob")
+        assertEquals(listOf("Alex", "Bob"), s.onlinePlayers); assertEquals(true, s.isOnline("alex")); assertEquals(false, s.isOnline("Other"))
+        online(true, false, "Partial"); s.discardPartial(); online(false, true); assertEquals(true, s.isOnline("Bob"))
+        s.accept(Packet.OnlinePlayers((0..65536).map { "p$it" }, true, false)); online(false, true); assertEquals(true, s.isOnline("Bob"))
+        online(true, true); assertEquals(emptyList<String>(), s.onlinePlayers); assertEquals(false, s.isOnline("Bob"))
+        online(true, false, "Stale"); snapshot("local"); snapshot("pm"); online(false, true); assertNull(s.onlinePlayers)
+        online(true, true, "Alex"); s.reset(); assertNull(s.onlinePlayers)
+    }
+
+    @Test fun `bounded history batches and live cache reset together`() {
+        snapshot("global", "local"); s.select("local")
+        history("global", true, false, 0); repeat(3000) { history("global", false, false, it) }; history("global", false, true, 3000)
+        assertTrue(s.lines("global").size in 1..200); assertEquals("m3000", ids("global").last())
+        repeat(3000) { live("global", it + 3001) }; assertTrue(s.lines("global").size <= 200); assertEquals("m6000", ids("global").last())
+        history("global", true, false, 7000); s.reset(); snapshot("global"); history("global", false, true, 7001)
+        assertTrue(s.lines("all").isEmpty()); assertEquals(0, s.unread("global")); s.reset(); assertFalse(s.ready); assertEquals("all", s.selected)
+    }
+}

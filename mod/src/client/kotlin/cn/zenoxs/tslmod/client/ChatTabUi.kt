@@ -404,7 +404,7 @@ object ChatTabUi {
         val mentions = hidden.filter { f.tabs[it].mentions > 0 }
         if (mentions.isNotEmpty()) add(Line("@你：" + mentions.joinToString("、") { f.tabs[it].label }, MENTION))
         if (unread.isNotEmpty()) add(Line("有未读：" + unread.joinToString("、") { f.tabs[it].label }, BADGE_BG))
-        add(Line("点击切换 · 也可用滚轮", TEXT_DIM))
+        add(Line("点击翻看更多页签 · 也可用滚轮", TEXT_DIM))
     }
 
     private fun chipTooltip(f: Frame): List<Line> = buildList {

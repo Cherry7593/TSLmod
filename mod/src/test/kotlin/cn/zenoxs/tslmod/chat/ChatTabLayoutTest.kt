@@ -1,11 +1,11 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.chat
 
-import cn.zenoxs.tslmod.client.ChatTabLayout.ARROW_WIDTH
-import cn.zenoxs.tslmod.client.ChatTabLayout.GAP
-import cn.zenoxs.tslmod.client.ChatTabLayout.Hit
-import cn.zenoxs.tslmod.client.ChatTabLayout.MIN_LABEL
-import cn.zenoxs.tslmod.client.ChatTabLayout.PAD
-import cn.zenoxs.tslmod.client.ChatTabLayout.TabSize
+import cn.zenoxs.tslmod.chat.ChatTabLayout.ARROW_WIDTH
+import cn.zenoxs.tslmod.chat.ChatTabLayout.GAP
+import cn.zenoxs.tslmod.chat.ChatTabLayout.Hit
+import cn.zenoxs.tslmod.chat.ChatTabLayout.MIN_LABEL
+import cn.zenoxs.tslmod.chat.ChatTabLayout.PAD
+import cn.zenoxs.tslmod.chat.ChatTabLayout.TabSize
 import kotlin.random.Random
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull

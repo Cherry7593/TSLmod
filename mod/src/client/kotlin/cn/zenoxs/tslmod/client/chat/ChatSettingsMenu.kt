@@ -1,8 +1,10 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.client.chat
 
-import cn.zenoxs.tslmod.TslModConfig
-import cn.zenoxs.tslmod.client.ChatTabLayout.SETTINGS_ROW as ROW
-import cn.zenoxs.tslmod.client.mixin.ChatScreenAccessor
+import cn.zenoxs.tslmod.ChatConfig
+import cn.zenoxs.tslmod.chat.ChatTabLayout
+import cn.zenoxs.tslmod.chat.ChatTabLayout.SETTINGS_ROW as ROW
+import cn.zenoxs.tslmod.client.TslModClient
+import cn.zenoxs.tslmod.client.mixin.chat.ChatScreenAccessor
 import net.minecraft.client.gui.screens.ChatScreen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
@@ -10,11 +12,11 @@ import com.mojang.blaze3d.platform.InputConstants
 
 /** 设置始终附着在同一个聊天界面上，不重建输入框，不改草稿、光标或历史。 */
 internal class ChatSettingsMenu(private val screen: ChatScreen) {
-    private data class Switch(val label: String, val enabled: (TslModConfig) -> Boolean, val toggle: (TslModConfig) -> TslModConfig)
+    private data class Switch(val label: String, val enabled: (ChatConfig) -> Boolean, val toggle: (ChatConfig) -> ChatConfig)
     private companion object {
         const val TITLE = "TSL 聊天设置"
         val switches = listOf(
-            Switch("频道页签", { it.chatTabsEnabled }, { it.copy(chatTabsEnabled = !it.chatTabsEnabled) }),
+            Switch("频道页签", { it.tabsEnabled }, { it.copy(tabsEnabled = !it.tabsEnabled) }),
             Switch("未读红点", { it.showUnreadBadge }, { it.copy(showUnreadBadge = !it.showUnreadBadge) }),
             Switch("关闭聊天时提醒", { it.showClosedHudAlert }, { it.copy(showClosedHudAlert = !it.showClosedHudAlert) }),
             Switch("消息时间戳", { it.showTimestamps }, { it.copy(showTimestamps = !it.showTimestamps) }),
@@ -49,10 +51,12 @@ internal class ChatSettingsMenu(private val screen: ChatScreen) {
     }
 
     private fun activate(index: Int) {
-        val next = switches[index].toggle(TslModClient.config)
+        val current = TslModClient.config
+        val nextChat = switches[index].toggle(current.chat)
+        val next = current.copy(chat = nextChat)
         failed = !TslModClient.updateConfig(next)
         if (!failed) {
-            if (index == 0 && next.chatTabsEnabled) ChatTabs.state.markSelectedRead()
+            if (index == 0 && nextChat.tabsEnabled) ChatTabs.state.markSelectedRead()
             ChatTabView.presentationChanged()
             if (index == 0) close()
         }
@@ -96,7 +100,7 @@ internal class ChatSettingsMenu(private val screen: ChatScreen) {
             val y = p.switchY(i)
             if (i == (hover ?: focus)) c.fill(left + 1, y, right - 1, y + ROW, 0xFF38383B.toInt())
             c.text(item.label, left + 5, y + 3, -1)
-            val on = item.enabled(TslModClient.config)
+            val on = item.enabled(TslModClient.config.chat)
             val status = if (on) "开" else "关"
             c.text(status, right - c.font.width(status) - 5, y + 3, if (on) 0xFF97DEAD.toInt() else 0xFFBBBBBB.toInt())
         }

@@ -1,6 +1,9 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.client.chat
 
-import cn.zenoxs.tslmod.client.mixin.ChatComponentTabAccessor
+import cn.zenoxs.tslmod.client.TslModClient
+import cn.zenoxs.tslmod.chat.ChatCopyLayout
+import cn.zenoxs.tslmod.chat.ChatTabLayout
+import cn.zenoxs.tslmod.client.mixin.chat.ChatComponentTabAccessor
 import com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT
 import java.lang.ref.WeakReference
 import net.minecraft.client.Minecraft
@@ -12,7 +15,7 @@ internal object ChatCopy {
     private var copiedAt = 0L
 
     fun click(screen: ChatScreen, event: MouseButtonEvent): Boolean {
-        if (!TslModClient.config.chatTabsEnabled || !TslModClient.config.ctrlClickCopy || event.button() != MOUSE_BUTTON_LEFT ||
+        if (!TslModClient.config.chat.tabsEnabled || !TslModClient.config.chat.ctrlClickCopy || event.button() != MOUSE_BUTTON_LEFT ||
             !(event.hasControlDown() || event.hasControlDownWithQuirk())) return false
         val mc = Minecraft.getInstance()
         val chat = ChatTabView.route(ChatTabView.vanillaChat())

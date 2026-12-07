@@ -1,6 +1,7 @@
 package cn.zenoxs.tslmod.client
 
 import cn.zenoxs.tslmod.TslModConfig
+import cn.zenoxs.tslmod.client.chat.ChatModule
 import java.io.IOException
 import java.nio.file.Path
 import net.fabricmc.api.ClientModInitializer
@@ -9,6 +10,10 @@ import org.slf4j.LoggerFactory
 
 object TslModClient : ClientModInitializer {
     private val logger = LoggerFactory.getLogger("tslmod")
+    private val modules: List<TslClientModule> = listOf(
+        ChatModule,
+    )
+
     var config = TslModConfig()
         private set
 
@@ -27,11 +32,8 @@ object TslModClient : ClientModInitializer {
         val loader = FabricLoader.getInstance()
         val version = loader.getModContainer("tslmod").get().metadata.version.friendlyString
         loadConfig(file)
-        // Protocol discovery must work even if the user enables tabs mid-session.
-        ChatTabs.install(version)
-        ChatTabUi.install()
-        ChatAlertHud.install()
-        logger.info("TSLmod {} 已启动", version)
+        modules.forEach { it.install(version) }
+        logger.info("TSLmod {} 已启动（模块：{}）", version, modules.joinToString(", ") { it.id })
     }
 
     internal fun loadConfig(file: Path) {

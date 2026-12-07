@@ -1,6 +1,6 @@
-package cn.zenoxs.tslmod.client.mixin;
+package cn.zenoxs.tslmod.client.mixin.chat;
 
-import cn.zenoxs.tslmod.client.ChatTabView;
+import cn.zenoxs.tslmod.client.chat.ChatTabView;
 import net.minecraft.client.gui.components.ChatComponent;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

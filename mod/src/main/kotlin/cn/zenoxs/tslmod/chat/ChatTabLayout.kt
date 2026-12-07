@@ -1,4 +1,4 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.chat
 
 /**
  * 聊天页签行的纯布局与配色计算，不引用 Minecraft 类，方便单测。坐标都是 GUI 缩放后的像素。

@@ -1,7 +1,7 @@
-package cn.zenoxs.tslmod.client.mixin;
+package cn.zenoxs.tslmod.client.mixin.chat;
 
-import cn.zenoxs.tslmod.client.ChatTabView;
-import cn.zenoxs.tslmod.client.ChatTabs;
+import cn.zenoxs.tslmod.client.chat.ChatTabView;
+import cn.zenoxs.tslmod.client.chat.ChatTabs;
 import cn.zenoxs.tslmod.client.TslModClient;
 import net.minecraft.client.input.KeyEvent;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -45,7 +45,7 @@ public abstract class ChatScreenTabRouteMixin {
     @Inject(method = "keyPressed(Lnet/minecraft/client/input/KeyEvent;)Z", cancellable = true,
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/ChatScreen;handleChatInput(Ljava/lang/String;Z)V"))
     private void tslmod$keepPrivateDraft(KeyEvent key, CallbackInfoReturnable<Boolean> cir) {
-        if (TslModClient.INSTANCE.getConfig().getChatTabsEnabled() && ChatTabs.INSTANCE.getState().pmBlock() != null && ChatTabs.INSTANCE.chatOpen()
+        if (TslModClient.INSTANCE.getConfig().getChat().getTabsEnabled() && ChatTabs.INSTANCE.getState().pmBlock() != null && ChatTabs.INSTANCE.chatOpen()
                 && !((ChatScreenAccessor) this).tslmod$input().getValue().stripLeading().startsWith("/")) {
             cir.setReturnValue(true);
         }

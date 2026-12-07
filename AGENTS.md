@@ -1,10 +1,26 @@
 # TSLmod 维护约定
 
-这是 TSL 官方 **Fabric 客户端主模组**。`0.1.0` 只负责启动、轻量配置和内置 YuiRoad，不承载服务端逻辑。不要复制 YuiRoad 源码、拆包合并类或手写 `fabric.mod.json` 的 `jars` 数组。
+这是 TSL 官方 **Fabric 客户端主模组**，统一承载 TSL 客户端功能扩展并 Jar-in-Jar 内置 YuiRoad，不承载服务端逻辑。不要复制 YuiRoad 源码、拆包合并类或手写 `fabric.mod.json` 的 `jars` 数组。
+
+## 模块架构与新功能接入规范
+
+为了防止多模块并行开发互相缠绕，所有自研功能必须按同一套边界组织：
+
+1. **纯逻辑与客户端分离**：
+   - 协议编解码、状态机、纯布局/几何计算放 `mod/src/main/kotlin/cn/zenoxs/tslmod/<模块>/`（不引用 Minecraft 客户端类，必须可由 JUnit 5 直接测通）。
+   - Minecraft 渲染、网络注册、界面与事件监听放 `mod/src/client/kotlin/cn/zenoxs/tslmod/client/<模块>/`。
+   - 单元测试放 `mod/src/test/kotlin/cn/zenoxs/tslmod/<模块>/`。
+   - `cn.zenoxs.tslmod.client` 根目录只放共享核心（`TslModClient`、`TslClientModule`），禁止把具体模块类平铺在根目录。
+2. **统一模块注册入口**：每个功能在 `client/<模块>/` 提供一个实现 `TslClientModule` 的 `<模块>Module` 单例，只在 `TslModClient.modules` 里登记一行，不要把零散 `install()` 堆进 `onInitializeClient()`。
+3. **模块化配置**：新模块需要持久化客户端配置时，在 `TslModConfig` 下新增独立的 `<模块>Config` 子对象（读取必须向下兼容旧 `tslmod.json`，且读取永不自动改写文件），不要再往顶层平铺散键。
+4. **独立 Mixin 清单**：需要 Mixin 的模块使用独立的 `mod/src/client/resources/tslmod.<模块>.mixins.json` 与 `cn.zenoxs.tslmod.client.mixin.<模块>` 包，互不干扰。
+5. **版本与分支出口**：
+   - `main` 始终对应官网当前稳定发布线；正在测服验收的新模块放独立特性分支（如 `feat/<模块>`），切分支和打测试包前必须先追平最新 `main`（确保内置 `yuiroadVersion` 不落后于线上版）。
+   - 未经测服验收的功能不得合入 `main` 也不上架官网；合并后统一升版本号发官网。
 
 ## 构建与验证
 
-- 在 `mod/src/` 编辑共用源码：`main` 放清单和配置，`client` 放 Fabric 入口，`test` 放 JUnit 5 测试。不要编辑 `mod/versions/` 下的生成文件。
+- 在 `mod/src/` 编辑共用源码：`main` 放清单、配置与纯逻辑，`client` 放 Fabric 客户端入口与渲染，`test` 放 JUnit 5 测试。不要编辑 `mod/versions/` 下的生成文件。
 - `gradle/minecraft-targets.tsv` 是版本清单，每行以制表符分隔 MC 版本、Java 目标和 Fabric API 版本，供 Stonecutter 注册、编译、CI 和成品核验共用。Stonecutter 活动版与 `vcsVersion` 均为 `26.3`。
 - 根目录 `gradle.properties` 管理版本。`./gradlew -q printVersion` 打印有效版本：HEAD 有 `v*` tag 时只允许一个、且必须匹配项目版本或其预发布版本；不匹配直接失败。
 
@@ -33,4 +49,4 @@ Loom 1.19.1 无法 `include(files(...))` 一个没有模块坐标的文件。这
 
 ## `~/Share` 测试包交付
 
-需要交付本机测试包时，先构建并核验目标 MC 的成品，再将 `build/libs` 内对应的正式 jar **保留完整文件名（`TSLmod-<版本>-<mc>.jar`）**复制到 `~/Share/`。四版同时交付时分别列出，不混用、不发开发包或源码包。交付时注明来自哪个提交、支持的 MC、依赖及是否已进游戏实测；构建通过不等于实机验收。
+需要交付本机测试包时，先构建并核验目标 MC 的成品，再将 `build/libs` 内对应的正式 jar **保留完整文件名（`TSLmod-<版本>-<mc>.jar`）**复制到 `~/Share/`。四版同时交付时分别列出，不混用、不发开发包或源码包，并及时清理已被新版本取代的旧测试包。交付时注明来自哪个提交、支持的 MC、内嵌 YuiRoad 版本、依赖及是否已进游戏实测；构建通过不等于实机验收。

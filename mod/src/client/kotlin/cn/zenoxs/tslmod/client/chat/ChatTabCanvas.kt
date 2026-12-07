@@ -1,4 +1,4 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.client.chat
 
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.minecraft.client.gui.Font

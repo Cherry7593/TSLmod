@@ -1,4 +1,4 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.chat
 
 import kotlin.math.ceil
 

@@ -1,4 +1,4 @@
-package cn.zenoxs.tslmod.client.mixin;
+package cn.zenoxs.tslmod.client.mixin.chat;
 
 import java.util.List;
 import net.minecraft.client.gui.components.CommandSuggestions;

@@ -1,7 +1,7 @@
-package cn.zenoxs.tslmod.client.mixin;
+package cn.zenoxs.tslmod.client.mixin.chat;
 
 import cn.zenoxs.tslmod.chat.ChatMentions;
-import cn.zenoxs.tslmod.client.ChatTabs;
+import cn.zenoxs.tslmod.client.chat.ChatTabs;
 import cn.zenoxs.tslmod.client.TslModClient;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mojang.brigadier.suggestion.Suggestions;
@@ -22,7 +22,7 @@ abstract class ChatMentionSuggestionsMixin {
     @ModifyExpressionValue(method = "updateCommandInfo", at = @At(value = "INVOKE", target =
         "Lnet/minecraft/commands/SharedSuggestionProvider;suggest(Ljava/lang/Iterable;Lcom/mojang/brigadier/suggestion/SuggestionsBuilder;)Ljava/util/concurrent/CompletableFuture;"))
     private CompletableFuture<Suggestions> tslmod$mentionFallback(CompletableFuture<Suggestions> vanilla) {
-        if (!TslModClient.INSTANCE.getConfig().getChatTabsEnabled() || !ChatTabs.INSTANCE.getState().getReady()
+        if (!TslModClient.INSTANCE.getConfig().getChat().getTabsEnabled() || !ChatTabs.INSTANCE.getState().getReady()
             || !ChatTabs.INSTANCE.chatOpen() || vanilla.isCompletedExceptionally()) return vanilla;
         Suggestions existing = vanilla.getNow(null);
         if (existing == null || !existing.isEmpty()) return vanilla;

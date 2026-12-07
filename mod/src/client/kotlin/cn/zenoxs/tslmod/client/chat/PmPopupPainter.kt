@@ -1,5 +1,8 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.client.chat
 
+import cn.zenoxs.tslmod.client.TslModClient
+import cn.zenoxs.tslmod.chat.ChatTabLayout
+import cn.zenoxs.tslmod.chat.PmPopup
 import cn.zenoxs.tslmod.chat.ChatState
 
 /** 使用与命中测试相同的 Frame；无输入监听，不更改浏览视图或未读状态。 */
@@ -58,7 +61,7 @@ internal object PmPopupPainter {
                 end = f.closeX
                 if (f.closeX >= f.x + 1) label("×", f.closeX + 3, y, if (mouseX >= f.closeX) pink else text)
             }
-            if (!picker && TslModClient.config.showUnreadBadge) {
+            if (!picker && TslModClient.config.chat.showUnreadBadge) {
                 ChatTabLayout.badgeText(state.unread(id))?.let { badge ->
                     val left = end - c.font.width(badge) - 4
                     if (left > f.x + 14) {

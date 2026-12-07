@@ -1,6 +1,6 @@
 {
   "required": true,
-  "package": "cn.zenoxs.tslmod.client.mixin",
+  "package": "cn.zenoxs.tslmod.client.mixin.chat",
   "compatibilityLevel": "JAVA_21",
   "client": [
     "ChatScreenAccessor",

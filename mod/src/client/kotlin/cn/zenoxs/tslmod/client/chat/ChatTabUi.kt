@@ -1,15 +1,18 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.client.chat
 
-import cn.zenoxs.tslmod.client.ChatTabLayout.ARROW_WIDTH
-import cn.zenoxs.tslmod.client.ChatTabLayout.BADGE_GAP
-import cn.zenoxs.tslmod.client.ChatTabLayout.CHIP_GAP
-import cn.zenoxs.tslmod.client.ChatTabLayout.EDGE
-import cn.zenoxs.tslmod.client.ChatTabLayout.Hit
-import cn.zenoxs.tslmod.client.ChatTabLayout.PAD
-import cn.zenoxs.tslmod.client.ChatTabLayout.ROW_HEIGHT
-import cn.zenoxs.tslmod.client.ChatTabLayout.withAlpha
-import cn.zenoxs.tslmod.client.mixin.ChatScreenAccessor
-import cn.zenoxs.tslmod.client.mixin.CommandSuggestionsAccessor
+import cn.zenoxs.tslmod.client.TslModClient
+import cn.zenoxs.tslmod.chat.ChatTabLayout
+import cn.zenoxs.tslmod.chat.PmPopup
+import cn.zenoxs.tslmod.chat.ChatTabLayout.ARROW_WIDTH
+import cn.zenoxs.tslmod.chat.ChatTabLayout.BADGE_GAP
+import cn.zenoxs.tslmod.chat.ChatTabLayout.CHIP_GAP
+import cn.zenoxs.tslmod.chat.ChatTabLayout.EDGE
+import cn.zenoxs.tslmod.chat.ChatTabLayout.Hit
+import cn.zenoxs.tslmod.chat.ChatTabLayout.PAD
+import cn.zenoxs.tslmod.chat.ChatTabLayout.ROW_HEIGHT
+import cn.zenoxs.tslmod.chat.ChatTabLayout.withAlpha
+import cn.zenoxs.tslmod.client.mixin.chat.ChatScreenAccessor
+import cn.zenoxs.tslmod.client.mixin.chat.CommandSuggestionsAccessor
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents
@@ -69,7 +72,7 @@ object ChatTabUi {
             // 精确匹配：子类（床上聊天、其他模组的聊天界面）布局不同。
             if (screen.javaClass != ChatScreen::class.java) return@register
             val chat = screen as ChatScreen
-            if (TslModClient.config.chatTabsEnabled) ChatTabs.state.markSelectedRead()
+            if (TslModClient.config.chat.tabsEnabled) ChatTabs.state.markSelectedRead()
             ChatTabView.refresh()
             val font = client.font
             closePopup()
@@ -153,10 +156,10 @@ object ChatTabUi {
 
     /** 关闭页签时不生成任何频道命中区，恢复按钮走独立路径。 */
     private fun compute(screen: ChatScreen, font: Font): Frame? {
-        if (!TslModClient.config.chatTabsEnabled) return null
+        if (!TslModClient.config.chat.tabsEnabled) return null
         val state = ChatTabs.state
         val channels = state.channels
-        val showBadge = TslModClient.config.showUnreadBadge
+        val showBadge = TslModClient.config.chat.showUnreadBadge
         val viewing = state.selected
         val peerView = viewing.takeIf { it.startsWith("$PM:") }?.substringAfter(':')?.takeIf { it.isNotBlank() }
         val all = Tab(ALL, "综合", TEXT, muted = false, canSpeak = true, unread = 0, badge = null, isChannel = false)
@@ -243,7 +246,7 @@ object ChatTabUi {
         val hit = ChatTabLayout.hit(f.row, f.top, x, y) ?: run {
             if (panel != null) { closePopup(); return true }
             if (y >= f.top || screen.getChildAt(x, y).isPresent) return false
-            return TslModClient.config.ctrlClickCopy && ChatCopy.click(screen, event)
+            return TslModClient.config.chat.ctrlClickCopy && ChatCopy.click(screen, event)
         }
         when (hit) {
             is Hit.Tab -> {
@@ -307,7 +310,7 @@ object ChatTabUi {
         options.drawGear(c, mouseX, mouseY)
         if (options.open) { options.drawPanel(c, mouseX, mouseY); return }
         popupFrame(f)?.let { menu?.draw(c, it, mouseX, mouseY); return }
-        if (TslModClient.config.ctrlClickCopy) ChatCopy.draw(c, screen)
+        if (TslModClient.config.chat.ctrlClickCopy) ChatCopy.draw(c, screen)
         if (options.gearHit(mx, my)) return
         when (hover) {
             is Hover.OnHit -> tooltip(c, f, mouseX, when (val hit = hover.hit) {

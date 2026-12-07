@@ -1,6 +1,6 @@
 # TSLmod
 
-TSL 服务器官方 Fabric 客户端主模组。`0.1.1` 内置对应 Minecraft 版本的 **YuiRoad 2.0.2**，不需要另装 YuiRoad 或它的 `protocol` 包。主模组在收到 `tsl:chat_channel` v1 的完整频道状态后显示聊天页签；不支持该协议的服务器仍使用原版聊天。
+TSL 服务器官方 Fabric 客户端主模组，采用分模块架构，按服务端协议按需启用各功能，不干扰原版单人或其他服务器。`0.1.1` 内置对应 Minecraft 版本的 **YuiRoad 2.0.2**（无需另装 YuiRoad 或它的 `protocol` 包），并在收到 `tsl:chat_channel` v1 的完整频道状态后启用网游式聊天页签。
 
 ## 安装
 

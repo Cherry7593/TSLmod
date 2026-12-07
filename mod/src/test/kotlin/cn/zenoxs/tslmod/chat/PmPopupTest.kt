@@ -1,11 +1,11 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.chat
 
 import cn.zenoxs.tslmod.chat.Channel
 import cn.zenoxs.tslmod.chat.ChatLine
 import cn.zenoxs.tslmod.chat.ChatState
 import cn.zenoxs.tslmod.chat.Packet
-import cn.zenoxs.tslmod.client.PmPopup.Action
-import cn.zenoxs.tslmod.client.PmPopup.Mode
+import cn.zenoxs.tslmod.chat.PmPopup.Action
+import cn.zenoxs.tslmod.chat.PmPopup.Mode
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 

@@ -1,6 +1,7 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.client.chat
 
-import cn.zenoxs.tslmod.client.mixin.ChatScreenAccessor
+import cn.zenoxs.tslmod.chat.PmPopup
+import cn.zenoxs.tslmod.client.mixin.chat.ChatScreenAccessor
 import com.mojang.blaze3d.platform.InputConstants
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.Font

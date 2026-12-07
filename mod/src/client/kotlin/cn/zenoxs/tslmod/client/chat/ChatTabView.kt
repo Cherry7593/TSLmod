@@ -1,7 +1,9 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.client.chat
 
+import cn.zenoxs.tslmod.client.TslModClient
+import cn.zenoxs.tslmod.chat.ChatCopyLayout
 import cn.zenoxs.tslmod.chat.ChatLine
-import cn.zenoxs.tslmod.client.mixin.ChatComponentTabAccessor
+import cn.zenoxs.tslmod.client.mixin.chat.ChatComponentTabAccessor
 import net.minecraft.ChatFormatting
 import com.google.gson.JsonParser
 import com.mojang.serialization.JsonOps
@@ -62,7 +64,7 @@ object ChatTabView {
     private fun refresh(forceRebuild: Boolean) {
         val state = ChatTabs.state
         val id = state.selected
-        if (!TslModClient.config.chatTabsEnabled || !state.ready || id == ALL) {
+        if (!TslModClient.config.chat.tabsEnabled || !state.ready || id == ALL) {
             clear()
             return
         }
@@ -84,7 +86,7 @@ object ChatTabView {
     fun route(vanilla: ChatComponent): ChatComponent {
         val state = ChatTabs.state
         val id = state.selected
-        if (!TslModClient.config.chatTabsEnabled || !state.ready || id == ALL || !ChatTabs.chatOpen()) return vanilla
+        if (!TslModClient.config.chat.tabsEnabled || !state.ready || id == ALL || !ChatTabs.chatOpen()) return vanilla
         if (id != shownTab) refresh()
         val chat = tab
         if (chat == null || id != shownTab) return vanilla
@@ -154,7 +156,7 @@ object ChatTabView {
     /** 外观与原版服务端系统消息一致（ChatListener 收到系统消息时用的来源与标签）。 */
     private fun message(entry: Entry): GuiMessage {
         val body = component(entry.id, entry.json) ?: Component.literal("[频道消息无法显示，请查看综合]")
-        val content = if (TslModClient.config.showTimestamps) Component.empty()
+        val content = if (TslModClient.config.chat.showTimestamps) Component.empty()
             .append(Component.literal(ChatCopyLayout.timestamp(entry.timestamp)).withStyle(ChatFormatting.GRAY))
             .append(body) else body
         //? if >=26.1 {

@@ -16,17 +16,21 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE_NEW
 
-/** Shared configuration; loading an existing file never rewrites it. */
-data class TslModConfig(
-    val schemaVersion: Int = 1,
-    val chatTabsEnabled: Boolean = true,
+data class ChatConfig(
+    val tabsEnabled: Boolean = true,
     val showUnreadBadge: Boolean = true,
     val showClosedHudAlert: Boolean = true,
     val showTimestamps: Boolean = false,
     val ctrlClickCopy: Boolean = true,
+)
+
+/** Shared configuration grouped by module; loading an existing file never rewrites it. */
+data class TslModConfig(
+    val schemaVersion: Int = 1,
+    val chat: ChatConfig = ChatConfig(),
 ) {
     fun save(file: Path) {
-        // Re-read at save time so even unknown settings added since startup survive.
+        // Re-read at save time so unknown keys at top level or inside module sections survive.
         val obj = try {
             val root = JsonParser.parseString(Files.readString(file))
             if (!root.isJsonObject) throw IOException("配置根节点不是 JSON 对象")
@@ -36,7 +40,13 @@ data class TslModConfig(
         } catch (e: JsonParseException) {
             throw IOException("配置 JSON 无法解析，不覆盖原文件", e)
         }
-        gson.toJsonTree(this).asJsonObject.entrySet().forEach { (key, value) -> obj.add(key, value) }
+
+        obj.addProperty("schemaVersion", schemaVersion)
+        val chatObj = (obj["chat"] as? JsonObject) ?: JsonObject()
+        gson.toJsonTree(chat).asJsonObject.entrySet().forEach { (key, value) -> chatObj.add(key, value) }
+        obj.add("chat", chatObj)
+        LEGACY_CHAT_KEYS.forEach(obj::remove)
+
         val parent = file.toAbsolutePath().parent
         Files.createDirectories(parent)
         val temp = Files.createTempFile(parent, ".tslmod-", ".tmp")
@@ -56,6 +66,13 @@ data class TslModConfig(
 
     companion object {
         private val gson = GsonBuilder().serializeNulls().setPrettyPrinting().create()
+        private val LEGACY_CHAT_KEYS = listOf(
+            "chatTabsEnabled",
+            "showUnreadBadge",
+            "showClosedHudAlert",
+            "showTimestamps",
+            "ctrlClickCopy",
+        )
 
         fun load(file: Path): TslModConfig = try {
             readExisting(file)
@@ -85,17 +102,25 @@ data class TslModConfig(
             } else {
                 defaults.schemaVersion
             }
-            fun flag(key: String, fallback: Boolean): Boolean {
-                val token = obj[key] as? JsonPrimitive
-                return if (token?.isBoolean == true) token.asBoolean else fallback
+
+            val chatObj = obj["chat"] as? JsonObject
+            fun chatFlag(nestedKey: String, legacyKey: String, fallback: Boolean): Boolean {
+                val nested = chatObj?.get(nestedKey) as? JsonPrimitive
+                if (nested?.isBoolean == true) return nested.asBoolean
+                val legacy = obj[legacyKey] as? JsonPrimitive
+                return if (legacy?.isBoolean == true) legacy.asBoolean else fallback
             }
+
+            val chatDefaults = defaults.chat
             return TslModConfig(
-                version,
-                flag("chatTabsEnabled", defaults.chatTabsEnabled),
-                flag("showUnreadBadge", defaults.showUnreadBadge),
-                flag("showClosedHudAlert", defaults.showClosedHudAlert),
-                flag("showTimestamps", defaults.showTimestamps),
-                flag("ctrlClickCopy", defaults.ctrlClickCopy),
+                schemaVersion = version,
+                chat = ChatConfig(
+                    tabsEnabled = chatFlag("tabsEnabled", "chatTabsEnabled", chatDefaults.tabsEnabled),
+                    showUnreadBadge = chatFlag("showUnreadBadge", "showUnreadBadge", chatDefaults.showUnreadBadge),
+                    showClosedHudAlert = chatFlag("showClosedHudAlert", "showClosedHudAlert", chatDefaults.showClosedHudAlert),
+                    showTimestamps = chatFlag("showTimestamps", "showTimestamps", chatDefaults.showTimestamps),
+                    ctrlClickCopy = chatFlag("ctrlClickCopy", "ctrlClickCopy", chatDefaults.ctrlClickCopy),
+                ),
             )
         }
     }

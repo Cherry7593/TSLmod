@@ -11,6 +11,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -26,7 +27,7 @@ class TslModConfigTest {
 
     @Test
     fun `saved configuration can be read back`() {
-        val config = TslModConfig(2, chatTabsEnabled = false, showUnreadBadge = false)
+        val config = TslModConfig(2, ChatConfig(tabsEnabled = false, showUnreadBadge = false))
         config.save(file)
         assertEquals(config, TslModConfig.load(file))
     }
@@ -46,27 +47,51 @@ class TslModConfigTest {
     fun `legacy config enables both flags without rewriting`() {
         val input = """{"schemaVersion":2}"""
         Files.writeString(file, input)
-        assertEquals(TslModConfig(2, true, true), TslModConfig.load(file))
+        assertEquals(TslModConfig(2, ChatConfig(tabsEnabled = true, showUnreadBadge = true)), TslModConfig.load(file))
         assertEquals(input, Files.readString(file))
     }
 
     @Test
-    fun `flags are independent and must be booleans`() {
+    fun `legacy flat flags are independent and must be booleans`() {
         Files.writeString(file, """{"chatTabsEnabled":false,"showUnreadBadge":"false"}""")
-        assertEquals(TslModConfig(1, false, true), TslModConfig.load(file))
+        assertEquals(TslModConfig(1, ChatConfig(tabsEnabled = false, showUnreadBadge = true)), TslModConfig.load(file))
     }
 
     @Test
-    fun `changing settings preserves nested unknown keys and legacy schema`() {
+    fun `nested chat flags override legacy flat keys and mistyped nested falls back to legacy`() {
+        Files.writeString(
+            file,
+            """{"chatTabsEnabled":false,"showTimestamps":true,"chat":{"tabsEnabled":true,"showTimestamps":"bad","ctrlClickCopy":false}}""",
+        )
+        assertEquals(
+            TslModConfig(
+                schemaVersion = 1,
+                chat = ChatConfig(tabsEnabled = true, showTimestamps = true, ctrlClickCopy = false),
+            ),
+            TslModConfig.load(file),
+        )
+    }
+
+    @Test
+    fun `changing settings migrates legacy flat keys while preserving unknown keys and legacy schema`() {
         val extra = """{"array":[false,3,null],"text":"未知","empty":null}"""
-        Files.writeString(file, """{"schemaVersion":7,"other":$extra,"chatTabsEnabled":false,"showUnreadBadge":false}""")
+        Files.writeString(
+            file,
+            """{"schemaVersion":7,"other":$extra,"chat":{"futureFlag":123},"chatTabsEnabled":false,"showUnreadBadge":false}""",
+        )
         val old = TslModConfig.load(file)
-        assertEquals(TslModConfig(7, false, false, true, false, true), old)
-        val next = old.copy(showClosedHudAlert = false, showTimestamps = true, ctrlClickCopy = false)
+        assertEquals(
+            TslModConfig(7, ChatConfig(tabsEnabled = false, showUnreadBadge = false, showClosedHudAlert = true, showTimestamps = false, ctrlClickCopy = true)),
+            old,
+        )
+        val next = old.copy(chat = old.chat.copy(showClosedHudAlert = false, showTimestamps = true, ctrlClickCopy = false))
         next.save(file)
         assertEquals(next, TslModConfig.load(file))
         val json = JsonParser.parseString(Files.readString(file)).asJsonObject
         assertEquals(JsonParser.parseString(extra), json["other"])
+        assertEquals(123, json["chat"].asJsonObject["futureFlag"].asInt)
+        assertFalse(json.has("chatTabsEnabled"))
+        assertFalse(json.has("showUnreadBadge"))
     }
 
     @Test

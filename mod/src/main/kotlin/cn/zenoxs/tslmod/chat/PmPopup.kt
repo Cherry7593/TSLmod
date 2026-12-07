@@ -1,4 +1,4 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.chat
 
 /** 一个聊天界面持有一个实例；浮层本身不读写 ChatState。 */
 class PmPopup {

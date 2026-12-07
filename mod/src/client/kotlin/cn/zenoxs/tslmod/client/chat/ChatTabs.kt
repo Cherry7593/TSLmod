@@ -1,5 +1,7 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.client.chat
 
+import cn.zenoxs.tslmod.client.TslModClient
+import cn.zenoxs.tslmod.chat.PmPopup
 import cn.zenoxs.tslmod.chat.ChatCodec
 import cn.zenoxs.tslmod.chat.ChatSession
 import cn.zenoxs.tslmod.chat.Packet
@@ -57,7 +59,7 @@ object ChatTabs {
             if (session.receivingFrom(ctx.client().connection)) {
                 val packet = ChatCodec.decode(payload.bytes)
                 if (packet == null) state.discardPartial() else {
-                    val browsing = TslModClient.config.chatTabsEnabled && chatOpen()
+                    val browsing = TslModClient.config.chat.tabsEnabled && chatOpen()
                     session.accept(packet, browsing, ctx.client().user.name, ChatTabView::plainText, ::refreshOnline)
                     if (packet is Packet.State && state.channels.none { it.id == "pm" }) ChatTabUi.closePmPopup()
                     if (browsing) ChatTabView.refresh()

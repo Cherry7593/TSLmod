@@ -1,17 +1,19 @@
-package cn.zenoxs.tslmod.client
+package cn.zenoxs.tslmod.client.chat
 
+import cn.zenoxs.tslmod.client.TslModClient
+import cn.zenoxs.tslmod.chat.ChatAlertSummary
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements
-import cn.zenoxs.tslmod.client.mixin.ChatComponentTabAccessor
+import cn.zenoxs.tslmod.client.mixin.chat.ChatComponentTabAccessor
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
 
 internal object ChatAlertHud {
     fun install() {
         HudElementRegistry.attachElementAfter(VanillaHudElements.CHAT, Identifier.parse("tslmod:chat_alert")) { g, _ ->
-            val cfg = TslModClient.config
+            val cfg = TslModClient.config.chat
             val state = ChatTabs.state
-            if (!cfg.chatTabsEnabled || !cfg.showClosedHudAlert || !state.ready) return@attachElementAfter
+            if (!cfg.tabsEnabled || !cfg.showClosedHudAlert || !state.ready) return@attachElementAfter
             val mc = Minecraft.getInstance()
             //? if >=26.2 {
             if (mc.gui.screen() != null || mc.gui.overlay() != null || mc.gui.hud.isHidden) return@attachElementAfter

@@ -1,6 +1,7 @@
 package cn.zenoxs.tslmod.client
 
 import cn.zenoxs.tslmod.TslModConfig
+import cn.zenoxs.tslmod.client.beacon.BeaconModule
 import cn.zenoxs.tslmod.client.chat.ChatModule
 import java.io.IOException
 import java.nio.file.Path
@@ -12,6 +13,7 @@ object TslModClient : ClientModInitializer {
     private val logger = LoggerFactory.getLogger("tslmod")
     private val modules: List<TslClientModule> = listOf(
         ChatModule,
+        BeaconModule,
     )
 
     var config = TslModConfig()

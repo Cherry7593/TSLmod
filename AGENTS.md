@@ -15,7 +15,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 # Python 3.11+；不依赖真实 jar 或 JDK 的回归测试
 python3 -m unittest discover -s tools -v
 # 最后一个参数为存放四个原件的 YuiRoad 仓库
-python3 tools/verify_jars.py "$(./gradlew -q printVersion)" 2.0.1 /path/to/YuiRoad
+python3 tools/verify_jars.py "$(./gradlew -q printVersion)" 2.0.2 /path/to/YuiRoad
 ```
 
 根 `build` 会跑四版单测并产出 `mod/versions/<mc>/build/libs/TSLmod-<版本>-<mc>.jar`。CI 需要仓库 Actions secret `YUIROAD_READ_TOKEN`（仅授予私有 `Cherry7593/YuiRoad` 的 Contents 只读权限，默认 `GITHUB_TOKEN` 不能跨私库检出）。完整 CI 仅适用于能获得该 secret 的受信任分支或同仓 PR；不要向 fork PR 提供令牌。CI 在隔离的同级目录检出对应 `v<yuiroadVersion>` tag 并构建四个上游包，然后执行相同的构建与核验。

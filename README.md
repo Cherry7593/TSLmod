@@ -1,6 +1,6 @@
 # TSLmod
 
-TSL 服务器官方 Fabric 客户端主模组。`0.1.0` 内置对应 Minecraft 版本的 **YuiRoad 2.0.1**，不需要另装 YuiRoad 或它的 `protocol` 包。主模组在收到 `tsl:chat_channel` v1 的完整频道状态后显示聊天页签；不支持该协议的服务器仍使用原版聊天。
+TSL 服务器官方 Fabric 客户端主模组。`0.1.1` 内置对应 Minecraft 版本的 **YuiRoad 2.0.2**，不需要另装 YuiRoad 或它的 `protocol` 包。主模组在收到 `tsl:chat_channel` v1 的完整频道状态后显示聊天页签；不支持该协议的服务器仍使用原版聊天。
 
 ## 安装
 
@@ -11,7 +11,7 @@ TSL 服务器官方 Fabric 客户端主模组。`0.1.0` 内置对应 Minecraft �
 | 26.2 | 25+ | `0.161.0+26.2` |
 | 26.3 | 25+ | `0.165.0+26.3` |
 
-使用 Fabric Loader **0.19.5 或更新**，在客户端 `mods/` 安装匹配游戏版本的 Fabric API、Fabric Language Kotlin **1.14.2+kotlin.2.4.21 或更新**，再放入一个 `TSLmod-0.1.0-<游戏版本>.jar`。不要同时放入四个版本。
+使用 Fabric Loader **0.19.5 或更新**，在客户端 `mods/` 安装匹配游戏版本的 Fabric API、Fabric Language Kotlin **1.14.2+kotlin.2.4.21 或更新**，再放入一个 `TSLmod-0.1.1-<游戏版本>.jar`。不要同时放入四个版本。
 
 ## 聊天提醒与快捷设置
 
@@ -37,4 +37,4 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew build -PyuiroadRepo=/path/to/YuiRoad
 ```
 
-仓库目录必须已有 `mod/versions/<mc>/build/libs/yuiroad-fabric-2.0.1+mc<mc>.jar`；TSLmod **不会改动或构建**该仓库。只构建一个版本可用 `./gradlew :mod:26.3:build`。打包后的逐字节核验见 [AGENTS.md](AGENTS.md)。
+仓库目录必须已有 `mod/versions/<mc>/build/libs/yuiroad-fabric-2.0.2+mc<mc>.jar`；TSLmod **不会改动或构建**该仓库。只构建一个版本可用 `./gradlew :mod:26.3:build`。打包后的逐字节核验见 [AGENTS.md](AGENTS.md)。

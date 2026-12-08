@@ -1,3 +1,4 @@
+import java.io.File
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -32,50 +33,76 @@ loom {
 
 kotlin.target.compilations.named("test") { associateWith(kotlin.target.compilations["client"]) }
 
-val yuiroadVersion = providers.gradleProperty("yuiroadVersion").get()
-val jarName = "yuiroad-fabric-$yuiroadVersion+mc$mc.jar"
-val repoPath = "mod/versions/$mc/build/libs/$jarName"
-val jarDir = providers.gradleProperty("yuiroadJarDir").orNull?.let(rootProject::file)
-val localCandidates = listOfNotNull(
-    jarDir?.resolve(jarName), jarDir?.resolve(repoPath),
-    providers.gradleProperty("yuiroadRepo").orNull?.let { rootProject.file(it).resolve(repoPath) },
-    rootProject.file("../YuiRoad/$repoPath"), rootProject.file("../../YuiRoad/$repoPath"),
-)
-val cacheFile = rootProject.layout.buildDirectory.file("yuiroad-cache/$jarName")
-val offline = gradle.startParameter.isOffline
-val yuiroadJar = providers.provider {
-    localCandidates.firstOrNull { it.isFile }?.let { return@provider it }
-    val cached = cacheFile.get().asFile
-    if (cached.isFile) return@provider cached
+data class BundledMod(
+    val id: String,
+    val repo: String,
+    val version: String,
+    val group: String,
+    val artifact: String,
+    val mcPrefix: String,
+) {
+    val repoName: String get() = repo.substringAfter('/')
+    val artifactVersion: String get() = "$version+${mcPrefix}$mc"
+    val jarName: String get() = "$artifact-$artifactVersion.jar"
+}
 
-    val url = "https://github.com/Cherry7593/YuiRoad/releases/download/v$yuiroadVersion/$jarName"
-    val hint = "可用 -PyuiroadJarDir=<成品目录> 或 -PyuiroadRepo=<仓库目录> 指定本地成品。"
-    if (offline) throw GradleException("离线模式下未找到 $jarName。$hint")
-    try {
-        val dir = Files.createDirectories(cached.parentFile.toPath())
-        val tmp = Files.createTempFile(dir, jarName, ".part")
-        try {
-            val connection = URI(url).toURL().openConnection().apply {
-                connectTimeout = 15000
-                readTimeout = 60000
-            }
-            connection.getInputStream().use { input -> Files.newOutputStream(tmp).use(input::copyTo) }
-            ZipFile(tmp.toFile()).use { requireNotNull(it.getEntry("fabric.mod.json")) }
-            Files.move(tmp, cached.toPath(), ATOMIC_MOVE)
-        } finally {
-            Files.deleteIfExists(tmp)
-        }
-    } catch (e: Exception) {
-        throw GradleException("无法从 $url 下载或缓存 $jarName。$hint", e)
+val bundledMods = rootProject.file("gradle/bundled-mods.tsv").readLines()
+    .filter { it.isNotBlank() && !it.startsWith("#") }
+    .map { line ->
+        val cols = line.split('\t')
+        require(cols.size >= 7) { "gradle/bundled-mods.tsv 格式有误：$line" }
+        BundledMod(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5])
     }
-    cached
+
+val offline = gradle.startParameter.isOffline
+
+fun resolveUpstreamJar(mod: BundledMod): Provider<File> {
+    val jarDirProp = "${mod.id}JarDir"
+    val repoProp = "${mod.id}Repo"
+    val repoPath = "mod/versions/$mc/build/libs/${mod.jarName}"
+    val jarDir = providers.gradleProperty(jarDirProp).orNull?.let(rootProject::file)
+    val localCandidates = listOfNotNull(
+        jarDir?.resolve(mod.jarName), jarDir?.resolve(repoPath),
+        providers.gradleProperty(repoProp).orNull?.let { rootProject.file(it).resolve(repoPath) },
+        rootProject.file("../${mod.repoName}/$repoPath"), rootProject.file("../../${mod.repoName}/$repoPath"),
+    )
+    val cacheFile = rootProject.layout.buildDirectory.file("${mod.id}-cache/${mod.jarName}")
+    val releaseUrl = "https://github.com/${mod.repo}/releases/download/v${mod.version}/${mod.jarName}"
+    return providers.provider {
+        localCandidates.firstOrNull { it.isFile }?.let { return@provider it }
+        val cached = cacheFile.get().asFile
+        if (cached.isFile) return@provider cached
+
+        val hint = "可用 -P$jarDirProp=<成品目录> 或 -P$repoProp=<仓库目录> 指定本地成品。"
+        if (offline) throw GradleException("离线模式下未找到 ${mod.jarName}。$hint")
+        try {
+            val dir = Files.createDirectories(cached.parentFile.toPath())
+            val tmp = Files.createTempFile(dir, mod.jarName, ".part")
+            try {
+                val connection = URI(releaseUrl).toURL().openConnection().apply {
+                    connectTimeout = 15000
+                    readTimeout = 60000
+                }
+                connection.getInputStream().use { input -> Files.newOutputStream(tmp).use(input::copyTo) }
+                ZipFile(tmp.toFile()).use { requireNotNull(it.getEntry("fabric.mod.json")) }
+                Files.move(tmp, cached.toPath(), ATOMIC_MOVE)
+            } finally {
+                Files.deleteIfExists(tmp)
+            }
+        } catch (e: Exception) {
+            throw GradleException("无法从 $releaseUrl 下载或缓存 ${mod.jarName}。$hint", e)
+        }
+        cached
+    }
 }
 
 // Loom 1.19.1 拒绝 include(files(...))：文件依赖没有模块坐标。
-// 给原件声明独立的 Gradle 变体；仅 include 解析它，不放入编译路径。
-val roadArtifact = configurations.consumable("yuiroadClient") {
-    outgoing.capability("moe.yui.road:yuiroad-fabric:$yuiroadVersion+mc$mc")
-    outgoing.artifact(yuiroadJar)
+// 为清单中的每个上游原件声明独立 Gradle 变体；仅 include 解析它，不放入编译路径。
+val bundledArtifacts = bundledMods.map { mod ->
+    configurations.consumable("${mod.id}Client") {
+        outgoing.capability("${mod.group}:${mod.artifact}:${mod.artifactVersion}")
+        outgoing.artifact(resolveUpstreamJar(mod))
+    }
 }
 
 dependencies {
@@ -84,7 +111,9 @@ dependencies {
     modImplementation(libs.fabric.loader)
     modImplementation("net.fabricmc.fabric-api:fabric-api:$fabricApi")
     modImplementation(libs.fabric.kotlin)
-    include(project(path = project.path, configuration = roadArtifact.name))
+    bundledArtifacts.forEach { artifact ->
+        include(project(path = project.path, configuration = artifact.name))
+    }
     testImplementation(platform(libs.junit.bom))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

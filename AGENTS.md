@@ -1,6 +1,6 @@
 # TSLmod 维护约定
 
-这是 TSL 官方 **Fabric 客户端主模组**，统一承载 TSL 客户端功能扩展并 Jar-in-Jar 内置 YuiRoad，不承载服务端逻辑。不要复制 YuiRoad 源码、拆包合并类或手写 `fabric.mod.json` 的 `jars` 数组。
+这是 TSL 官方 **Fabric 客户端主模组**，统一承载 TSL 客户端功能扩展并 Jar-in-Jar 内置 YuiRoad 与 YuiMorph，不承载服务端逻辑。不要复制上游源码、拆包合并类或手写 `fabric.mod.json` 的 `jars` 数组。
 
 ## 模块架构与新功能接入规范
 
@@ -30,13 +30,13 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew build --no-daemon
 # Python 3.11+；不依赖真实 jar 或 JDK 的回归测试
 python3 -m unittest discover -s tools -v
-# 最后一个参数为存放四个原件的 YuiRoad 仓库
-python3 tools/verify_jars.py "$(./gradlew -q printVersion)" 2.0.2 /path/to/YuiRoad
+# 后四个参数依次为 YuiRoad 版本与仓库、YuiMorph 版本与仓库
+python3 tools/verify_jars.py "$(./gradlew -q printVersion)" 2.0.2 /path/to/YuiRoad 0.5.0 /path/to/YuiMorph
 ```
 
 根 `build` 会跑四版单测并产出 `mod/versions/<mc>/build/libs/TSLmod-<版本>-<mc>.jar`。CI 需要仓库 Actions secret `YUIROAD_READ_TOKEN`（仅授予私有 `Cherry7593/YuiRoad` 的 Contents 只读权限，默认 `GITHUB_TOKEN` 不能跨私库检出）。完整 CI 仅适用于能获得该 secret 的受信任分支或同仓 PR；不要向 fork PR 提供令牌。CI 在隔离的同级目录检出对应 `v<yuiroadVersion>` tag 并构建四个上游包，然后执行相同的构建与核验。
 
-## YuiRoad Jar-in-Jar
+## YuiRoad 与 YuiMorph Jar-in-Jar
 
 对每个 MC 版本，令 `name=yuiroad-fabric-<yuiroadVersion>+mc<mc>.jar`、`rel=mod/versions/<mc>/build/libs/<name>`。按顺序取第一个存在的文件；相对路径均以 TSLmod 仓库根目录为准：
 
@@ -45,7 +45,9 @@ python3 tools/verify_jars.py "$(./gradlew -q printVersion)" 2.0.2 /path/to/YuiRo
 3. `../YuiRoad/<rel>`，再 `../../YuiRoad/<rel>`（兼容独立 worktree）。
 4. `build/yuiroad-cache/<name>`；若无缓存，从 `Cherry7593/YuiRoad` 的 GitHub Release `v<yuiroadVersion>` 下载该文件。`--offline` 不下载。
 
-Loom 1.19.1 无法 `include(files(...))` 一个没有模块坐标的文件。这里给**选中的原文件**声明一个带 `moe.yui.road:yuiroad-fabric` 坐标的 Gradle 变体，再走 Loom 原生 `include`；关闭重压缩，不改上游元数据。Fabric Loader 根据模组 ID 和依赖约束统一解析独立安装与嵌套的 YuiRoad，并递归发现它声明的 `protocol`。核验脚本比对上游原件与嵌入字节，并检查两层声明。
+YuiMorph 遵循相同查找顺序（`name=yuimorph-fabric-<yuimorphVersion>+<mc>.jar`，支持 `-PyuimorphJarDir` / `-PyuimorphRepo`、`../YuiMorph`、`../../YuiMorph` 与 `build/yuimorph-cache/`）。
+
+Loom 1.19.1 无法 `include(files(...))` 一个没有模块坐标的文件。这里给**选中的原文件**分别声明带 `moe.yui.road:yuiroad-fabric` 与 `moe.yui.morph:yuimorph-fabric` 坐标的 Gradle 变体，再走 Loom 原生 `include`；关闭重压缩，不改上游元数据。Fabric Loader 根据模组 ID 和依赖约束统一解析独立安装与嵌套的上游模组，并递归发现它们各自声明的 `protocol`。核验脚本逐字节比对两份上游原件与嵌入字节，并检查两层声明。
 
 ## `~/Share` 测试包交付
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从仓库根目录运行；第三个参数是用于字节比对的 YuiRoad 仓库。"""
+"""从仓库根目录运行；参数依次为 TSLmod 版本、YuiRoad 版本与仓库、YuiMorph 版本与仓库。"""
 import io
 import json
 from pathlib import Path, PureWindowsPath
@@ -47,15 +47,37 @@ def read_manifest(jar, label):
     return meta, declared
 
 
-def verify(mc, java, version, road_version, repo, libs):
+def verify_nested_jar(output, libs_dir, jar, mod_id, display_name, base_version, artifact_version, repo, exact_mc=None):
+    jar_name = f"{mod_id}-fabric-{artifact_version}.jar"
+    nested = f"META-INF/jars/{jar_name}"
+    nested_bytes = jar.read(nested)
+    check(nested_bytes == (repo / libs_dir / jar_name).read_bytes(), f"{output}: 内嵌包 {jar_name} 与原件不同")
+    with ZipFile(io.BytesIO(nested_bytes)) as inner_jar:
+        inner, declared = read_manifest(inner_jar, jar_name)
+        check(inner.get("environment", "*") in ("client", "*"), f"{jar_name}: 不支持客户端")
+        mc_dep = inner.get("depends", {}).get("minecraft") if isinstance(inner.get("depends"), dict) else None
+        check(inner.get("id") == mod_id and inner.get("version") == artifact_version
+              and (mc_dep == exact_mc if exact_mc is not None else isinstance(mc_dep, str) and bool(mc_dep)),
+              f"{output}: {display_name} 版本不匹配")
+        protocol = f"META-INF/jars/protocol-{base_version}.jar"
+        check(protocol in declared, f"{jar_name}: 缺少 protocol 声明")
+        with ZipFile(io.BytesIO(inner_jar.read(protocol))) as protocol_jar:
+            check(archive_files(protocol_jar, protocol), f"{protocol}: 空归档")
+            check(protocol_jar.testzip() is None, f"{protocol}: 文件内容损坏")
+
+
+def verify(mc, java, version, road_version, road_repo, morph_version, morph_repo, libs):
     road_artifact_version = f"{road_version}+mc{mc}"
+    morph_artifact_version = f"{morph_version}+{mc}"
     libs_dir = Path(f"mod/versions/{mc}/build/libs")
     output = libs_dir / f"TSLmod-{version}-{mc}.jar"
-    road_name = f"yuiroad-fabric-{road_artifact_version}.jar"
-    nested = f"META-INF/jars/{road_name}"
+    expected_nested = {
+        f"META-INF/jars/yuiroad-fabric-{road_artifact_version}.jar",
+        f"META-INF/jars/yuimorph-fabric-{morph_artifact_version}.jar",
+    }
     check(output.is_file() and output.stat().st_size, f"缺少成品：{output}")
     with ZipFile(output) as jar:
-        meta, _ = read_manifest(jar, output)
+        meta, declared = read_manifest(jar, output)
         check(meta.get("environment") == "client", f"{output}: environment 必须为 client")
         entries = meta.get("entrypoints")
         clients = entries.get("client") if isinstance(entries, dict) else None
@@ -77,28 +99,21 @@ def verify(mc, java, version, road_version, repo, libs):
             "fabric-api": "*", "minecraft": mc,
             "java": f">={java}",
         }, f"{output}: depends 有误")
-        check(meta["jars"] == [{"file": nested}], f"{output}: jars 声明有误")
-        road = jar.read(nested)
-    check(road == (repo / libs_dir / road_name).read_bytes(), f"{output}: 内嵌包与原件不同")
-    with ZipFile(io.BytesIO(road)) as jar:
-        inner, declared = read_manifest(jar, road_name)
-        check(inner.get("environment", "*") in ("client", "*"), f"{road_name}: 不支持客户端")
-        check((inner["id"], inner["version"], inner["depends"]["minecraft"]) ==
-              ("yuiroad", road_artifact_version, mc), f"{output}: YuiRoad 版本不匹配")
-        protocol = f"META-INF/jars/protocol-{road_version}.jar"
-        check(protocol in declared, f"{road_name}: 缺少 protocol 声明")
-        with ZipFile(io.BytesIO(jar.read(protocol))) as protocol_jar:
-            check(archive_files(protocol_jar, protocol), f"{protocol}: 空归档")
-            check(protocol_jar.testzip() is None, f"{protocol}: 文件内容损坏")
+        check(len(meta["jars"]) == len(expected_nested) and declared == expected_nested,
+              f"{output}: jars 声明有误")
+        verify_nested_jar(output, libs_dir, jar, "yuiroad", "YuiRoad",
+                          road_version, road_artifact_version, road_repo, exact_mc=mc)
+        verify_nested_jar(output, libs_dir, jar, "yuimorph", "YuiMorph",
+                          morph_version, morph_artifact_version, morph_repo)
     print(f"通过：{output}")
 
 
 if __name__ == "__main__":
-    version, road_version, repo = sys.argv[1:]
+    version, road_version, road_repo, morph_version, morph_repo = sys.argv[1:]
     with Path("gradle/libs.versions.toml").open("rb") as catalog:
         libs = tomllib.load(catalog)["versions"]
     targets = Path("gradle/minecraft-targets.tsv").read_text(encoding="utf-8").splitlines()
     check(targets, "缺少 Minecraft 构建目标")
     for row in targets:
         mc, java, _ = row.split("\t")
-        verify(mc, java, version, road_version, Path(repo), libs)
+        verify(mc, java, version, road_version, Path(road_repo), morph_version, Path(morph_repo), libs)

@@ -12,66 +12,56 @@ jobs:
       run:
         working-directory: TSLmod
     steps:
-      # 三次 checkout 均在 GITHUB_WORKSPACE 内；从 TSLmod 看上游分别是 ../YuiRoad 与 ../YuiMorph。
       - uses: actions/checkout@v4
         with:
           path: TSLmod
           fetch-depth: 0
       - name: Test jar verification offline
         run: python3 -m unittest discover -s tools -v
-      - name: Read upstream versions
-        id: upstream
+      - name: Checkout tagged bundled upstream mods
+        env:
+          YUIROAD_READ_TOKEN: ${{ secrets.YUIROAD_READ_TOKEN }}
         run: |
-          road=$(sed -n 's/^yuiroadVersion=//p' gradle.properties)
-          morph=$(sed -n 's/^yuimorphVersion=//p' gradle.properties)
-          [[ "$road" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$morph" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "road=$road" >> "$GITHUB_OUTPUT"
-          echo "morph=$morph" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-        with:
-          repository: Cherry7593/YuiRoad
-          token: ${{ secrets.YUIROAD_READ_TOKEN }}
-          persist-credentials: false
-          ref: v${{ steps.upstream.outputs.road }}
-          path: YuiRoad
-          fetch-depth: 0
-      - uses: actions/checkout@v4
-        with:
-          repository: Cherry7593/YuiMorph
-          persist-credentials: false
-          ref: v${{ steps.upstream.outputs.morph }}
-          path: YuiMorph
-          fetch-depth: 0
+          while IFS=$'\t' read -r id repo version _ _ _ _ token_secret || [[ -n "$id" ]]; do
+            [[ -z "$id" || "$id" == \#* ]] && continue
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            dir="${repo##*/}"
+            if [[ -n "$token_secret" ]]; then
+              tok="${!token_secret:-}"
+              if [[ -z "$tok" ]]; then
+                echo "缺少私库检出令牌：$token_secret（用于 $repo）" >&2
+                exit 1
+              fi
+              auth=$(printf 'x-access-token:%s' "$tok" | base64 -w 0)
+              git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+                clone --depth 1 --branch "v$version" "https://github.com/$repo.git" "../$dir"
+            else
+              git clone --depth 1 --branch "v$version" "https://github.com/$repo.git" "../$dir"
+            fi
+          done < gradle/bundled-mods.tsv
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build tagged YuiRoad client jars
-        working-directory: YuiRoad
+      - name: Build tagged bundled upstream client jars
         run: |
           tasks=()
           while IFS=$'\t' read -r mc _ || [[ -n "$mc" ]]; do
             tasks+=(":mod:$mc:build")
-          done < ../TSLmod/gradle/minecraft-targets.tsv
-          ./gradlew "${tasks[@]}" --no-daemon
-      - name: Build tagged YuiMorph client jars
-        working-directory: YuiMorph
-        run: |
-          tasks=()
-          while IFS=$'\t' read -r mc _ || [[ -n "$mc" ]]; do
-            tasks+=(":mod:$mc:build")
-          done < ../TSLmod/gradle/minecraft-targets.tsv
-          ./gradlew "${tasks[@]}" --no-daemon
+          done < gradle/minecraft-targets.tsv
+          while IFS=$'\t' read -r id repo _ || [[ -n "$id" ]]; do
+            [[ -z "$id" || "$id" == \#* ]] && continue
+            dir="${repo##*/}"
+            echo "::group::Build $dir"
+            (cd "../$dir" && ./gradlew "${tasks[@]}" --no-daemon)
+            echo "::endgroup::"
+          done < gradle/bundled-mods.tsv
       - run: ./gradlew build --no-daemon
       - name: Verify and stage four client jars
-        env:
-          YUIROAD_VERSION: ${{ steps.upstream.outputs.road }}
-          YUIMORPH_VERSION: ${{ steps.upstream.outputs.morph }}
         run: |
           version=$(./gradlew -q printVersion)
-          python3 tools/verify_jars.py "$version" "$YUIROAD_VERSION" ../YuiRoad "$YUIMORPH_VERSION" ../YuiMorph
+          python3 tools/verify_jars.py "$version" ..
           mkdir -p build/artifact
           while IFS=$'\t' read -r mc _ || [[ -n "$mc" ]]; do
             cp "mod/versions/$mc/build/libs/TSLmod-$version-$mc.jar" build/artifact/

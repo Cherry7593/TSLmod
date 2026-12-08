@@ -33,34 +33,51 @@ loom {
 
 kotlin.target.compilations.named("test") { associateWith(kotlin.target.compilations["client"]) }
 
+data class BundledMod(
+    val id: String,
+    val repo: String,
+    val version: String,
+    val group: String,
+    val artifact: String,
+    val mcPrefix: String,
+) {
+    val repoName: String get() = repo.substringAfter('/')
+    val artifactVersion: String get() = "$version+${mcPrefix}$mc"
+    val jarName: String get() = "$artifact-$artifactVersion.jar"
+}
+
+val bundledMods = rootProject.file("gradle/bundled-mods.tsv").readLines()
+    .filter { it.isNotBlank() && !it.startsWith("#") }
+    .map { line ->
+        val cols = line.split('\t')
+        require(cols.size >= 7) { "gradle/bundled-mods.tsv 格式有误：$line" }
+        BundledMod(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5])
+    }
+
 val offline = gradle.startParameter.isOffline
 
-fun resolveUpstreamJar(
-    jarName: String,
-    jarDirProp: String,
-    repoProp: String,
-    defaultRepoName: String,
-    cacheDirName: String,
-    releaseUrl: String,
-): Provider<File> {
-    val repoPath = "mod/versions/$mc/build/libs/$jarName"
+fun resolveUpstreamJar(mod: BundledMod): Provider<File> {
+    val jarDirProp = "${mod.id}JarDir"
+    val repoProp = "${mod.id}Repo"
+    val repoPath = "mod/versions/$mc/build/libs/${mod.jarName}"
     val jarDir = providers.gradleProperty(jarDirProp).orNull?.let(rootProject::file)
     val localCandidates = listOfNotNull(
-        jarDir?.resolve(jarName), jarDir?.resolve(repoPath),
+        jarDir?.resolve(mod.jarName), jarDir?.resolve(repoPath),
         providers.gradleProperty(repoProp).orNull?.let { rootProject.file(it).resolve(repoPath) },
-        rootProject.file("../$defaultRepoName/$repoPath"), rootProject.file("../../$defaultRepoName/$repoPath"),
+        rootProject.file("../${mod.repoName}/$repoPath"), rootProject.file("../../${mod.repoName}/$repoPath"),
     )
-    val cacheFile = rootProject.layout.buildDirectory.file("$cacheDirName/$jarName")
+    val cacheFile = rootProject.layout.buildDirectory.file("${mod.id}-cache/${mod.jarName}")
+    val releaseUrl = "https://github.com/${mod.repo}/releases/download/v${mod.version}/${mod.jarName}"
     return providers.provider {
         localCandidates.firstOrNull { it.isFile }?.let { return@provider it }
         val cached = cacheFile.get().asFile
         if (cached.isFile) return@provider cached
 
         val hint = "可用 -P$jarDirProp=<成品目录> 或 -P$repoProp=<仓库目录> 指定本地成品。"
-        if (offline) throw GradleException("离线模式下未找到 $jarName。$hint")
+        if (offline) throw GradleException("离线模式下未找到 ${mod.jarName}。$hint")
         try {
             val dir = Files.createDirectories(cached.parentFile.toPath())
-            val tmp = Files.createTempFile(dir, jarName, ".part")
+            val tmp = Files.createTempFile(dir, mod.jarName, ".part")
             try {
                 val connection = URI(releaseUrl).toURL().openConnection().apply {
                     connectTimeout = 15000
@@ -73,43 +90,19 @@ fun resolveUpstreamJar(
                 Files.deleteIfExists(tmp)
             }
         } catch (e: Exception) {
-            throw GradleException("无法从 $releaseUrl 下载或缓存 $jarName。$hint", e)
+            throw GradleException("无法从 $releaseUrl 下载或缓存 ${mod.jarName}。$hint", e)
         }
         cached
     }
 }
 
-val yuiroadVersion = providers.gradleProperty("yuiroadVersion").get()
-val yuiroadJarName = "yuiroad-fabric-$yuiroadVersion+mc$mc.jar"
-val yuiroadJar = resolveUpstreamJar(
-    jarName = yuiroadJarName,
-    jarDirProp = "yuiroadJarDir",
-    repoProp = "yuiroadRepo",
-    defaultRepoName = "YuiRoad",
-    cacheDirName = "yuiroad-cache",
-    releaseUrl = "https://github.com/Cherry7593/YuiRoad/releases/download/v$yuiroadVersion/$yuiroadJarName",
-)
-
-val yuimorphVersion = providers.gradleProperty("yuimorphVersion").get()
-val yuimorphJarName = "yuimorph-fabric-$yuimorphVersion+$mc.jar"
-val yuimorphJar = resolveUpstreamJar(
-    jarName = yuimorphJarName,
-    jarDirProp = "yuimorphJarDir",
-    repoProp = "yuimorphRepo",
-    defaultRepoName = "YuiMorph",
-    cacheDirName = "yuimorph-cache",
-    releaseUrl = "https://github.com/Cherry7593/YuiMorph/releases/download/v$yuimorphVersion/$yuimorphJarName",
-)
-
 // Loom 1.19.1 拒绝 include(files(...))：文件依赖没有模块坐标。
-// 给原件声明独立的 Gradle 变体；仅 include 解析它，不放入编译路径。
-val roadArtifact = configurations.consumable("yuiroadClient") {
-    outgoing.capability("moe.yui.road:yuiroad-fabric:$yuiroadVersion+mc$mc")
-    outgoing.artifact(yuiroadJar)
-}
-val morphArtifact = configurations.consumable("yuimorphClient") {
-    outgoing.capability("moe.yui.morph:yuimorph-fabric:$yuimorphVersion+$mc")
-    outgoing.artifact(yuimorphJar)
+// 为清单中的每个上游原件声明独立 Gradle 变体；仅 include 解析它，不放入编译路径。
+val bundledArtifacts = bundledMods.map { mod ->
+    configurations.consumable("${mod.id}Client") {
+        outgoing.capability("${mod.group}:${mod.artifact}:${mod.artifactVersion}")
+        outgoing.artifact(resolveUpstreamJar(mod))
+    }
 }
 
 dependencies {
@@ -118,8 +111,9 @@ dependencies {
     modImplementation(libs.fabric.loader)
     modImplementation("net.fabricmc.fabric-api:fabric-api:$fabricApi")
     modImplementation(libs.fabric.kotlin)
-    include(project(path = project.path, configuration = roadArtifact.name))
-    include(project(path = project.path, configuration = morphArtifact.name))
+    bundledArtifacts.forEach { artifact ->
+        include(project(path = project.path, configuration = artifact.name))
+    }
     testImplementation(platform(libs.junit.bom))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

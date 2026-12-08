@@ -36,11 +36,11 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew build --no-daemon
 ```
 
-成品在 `mod/versions/<mc>/build/libs/`。默认从同级或工作区上两层的 `YuiRoad` / `YuiMorph` 读取已构建成品；找不到才尝试 GitHub Release。若 Release 尚未发布或私库资产不能直接下载，请先准备本地成品，按需指定：
+成品在 `mod/versions/<mc>/build/libs/`。内嵌上游 Mod 清单统一维护在 `gradle/bundled-mods.tsv`，默认从同级或工作区上两层的对应上游仓库读取已构建成品；找不到才尝试 GitHub Release。若 Release 尚未发布或私库资产不能直接下载，请先准备本地成品，按 `<id>JarDir` / `<id>Repo` 指定：
 
 ```bash
 ./gradlew build -PyuiroadJarDir=/path/to/road-jars -PyuimorphJarDir=/path/to/morph-jars
 ./gradlew build -PyuiroadRepo=/path/to/YuiRoad -PyuimorphRepo=/path/to/YuiMorph
 ```
 
-仓库目录必须已有 `mod/versions/<mc>/build/libs/yuiroad-fabric-2.0.2+mc<mc>.jar` 与 `yuimorph-fabric-0.5.0+<mc>.jar`；TSLmod **不会改动或构建**上游仓库。只构建一个版本可用 `./gradlew :mod:26.3:build`。打包后的逐字节核验见 [AGENTS.md](AGENTS.md)。
+上游仓库目录必须已有对应 MC 版本的 `mod/versions/<mc>/build/libs/<artifact>-<version>+[mc]<mc>.jar`；TSLmod **不会改动或构建**上游仓库。只构建一个版本可用 `./gradlew :mod:26.3:build`。打包后的逐字节核验见 [AGENTS.md](AGENTS.md)。

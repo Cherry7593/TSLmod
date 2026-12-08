@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""从仓库根目录运行；参数依次为 TSLmod 版本、YuiRoad 版本与仓库、YuiMorph 版本与仓库。"""
+"""从仓库根目录运行，按 gradle/bundled-mods.tsv 逐字节核验成品与全部内嵌上游包。
+
+用法：
+  python3 tools/verify_jars.py <tslmod_version> [upstream_parent_dir] [--repo id=/path/to/repo ...]
+"""
+from dataclasses import dataclass
 import io
 import json
 from pathlib import Path, PureWindowsPath
@@ -8,9 +13,47 @@ import tomllib
 from zipfile import ZipFile
 
 
+@dataclass(frozen=True)
+class BundledMod:
+    mod_id: str
+    repo: str
+    version: str
+    group: str
+    artifact: str
+    mc_prefix: str
+    mc_dep_mode: str
+
+    @property
+    def repo_name(self):
+        return self.repo.split("/")[-1]
+
+    def artifact_version(self, mc):
+        return f"{self.version}+{self.mc_prefix}{mc}"
+
+    def jar_name(self, mc):
+        return f"{self.artifact}-{self.artifact_version(mc)}.jar"
+
+
 def check(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def load_bundled_mods(path=Path("gradle/bundled-mods.tsv")):
+    mods = []
+    seen = set()
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        cols = raw.split("\t")
+        check(len(cols) >= 7, f"{path}: 列数不足 {raw!r}")
+        mod_id, repo, version, group, artifact, mc_prefix, mc_dep_mode = cols[:7]
+        check(mod_id and mod_id not in seen, f"{path}: 重复或空 mod id {mod_id!r}")
+        check(mc_dep_mode in ("exact", "any"), f"{path}: 未知 mc_dep_mode {mc_dep_mode!r}")
+        seen.add(mod_id)
+        mods.append(BundledMod(mod_id, repo, version, group, artifact, mc_prefix, mc_dep_mode))
+    check(mods, f"{path}: 清单不能为空")
+    return mods
 
 
 def archive_files(jar, label):
@@ -47,8 +90,9 @@ def read_manifest(jar, label):
     return meta, declared
 
 
-def verify_nested_jar(output, libs_dir, jar, mod_id, display_name, base_version, artifact_version, repo, exact_mc=None):
-    jar_name = f"{mod_id}-fabric-{artifact_version}.jar"
+def verify_nested_jar(output, libs_dir, jar, mod, mc, repo):
+    artifact_version = mod.artifact_version(mc)
+    jar_name = mod.jar_name(mc)
     nested = f"META-INF/jars/{jar_name}"
     nested_bytes = jar.read(nested)
     check(nested_bytes == (repo / libs_dir / jar_name).read_bytes(), f"{output}: 内嵌包 {jar_name} 与原件不同")
@@ -56,25 +100,20 @@ def verify_nested_jar(output, libs_dir, jar, mod_id, display_name, base_version,
         inner, declared = read_manifest(inner_jar, jar_name)
         check(inner.get("environment", "*") in ("client", "*"), f"{jar_name}: 不支持客户端")
         mc_dep = inner.get("depends", {}).get("minecraft") if isinstance(inner.get("depends"), dict) else None
-        check(inner.get("id") == mod_id and inner.get("version") == artifact_version
-              and (mc_dep == exact_mc if exact_mc is not None else isinstance(mc_dep, str) and bool(mc_dep)),
-              f"{output}: {display_name} 版本不匹配")
-        protocol = f"META-INF/jars/protocol-{base_version}.jar"
+        mc_ok = mc_dep == mc if mod.mc_dep_mode == "exact" else isinstance(mc_dep, str) and bool(mc_dep)
+        check(inner.get("id") == mod.mod_id and inner.get("version") == artifact_version and mc_ok,
+              f"{output}: {mod.repo_name} 版本不匹配")
+        protocol = f"META-INF/jars/protocol-{mod.version}.jar"
         check(protocol in declared, f"{jar_name}: 缺少 protocol 声明")
         with ZipFile(io.BytesIO(inner_jar.read(protocol))) as protocol_jar:
             check(archive_files(protocol_jar, protocol), f"{protocol}: 空归档")
             check(protocol_jar.testzip() is None, f"{protocol}: 文件内容损坏")
 
 
-def verify(mc, java, version, road_version, road_repo, morph_version, morph_repo, libs):
-    road_artifact_version = f"{road_version}+mc{mc}"
-    morph_artifact_version = f"{morph_version}+{mc}"
+def verify(mc, java, version, bundled_mods, repos, libs):
     libs_dir = Path(f"mod/versions/{mc}/build/libs")
     output = libs_dir / f"TSLmod-{version}-{mc}.jar"
-    expected_nested = {
-        f"META-INF/jars/yuiroad-fabric-{road_artifact_version}.jar",
-        f"META-INF/jars/yuimorph-fabric-{morph_artifact_version}.jar",
-    }
+    expected_nested = {f"META-INF/jars/{mod.jar_name(mc)}" for mod in bundled_mods}
     check(output.is_file() and output.stat().st_size, f"缺少成品：{output}")
     with ZipFile(output) as jar:
         meta, declared = read_manifest(jar, output)
@@ -101,19 +140,46 @@ def verify(mc, java, version, road_version, road_repo, morph_version, morph_repo
         }, f"{output}: depends 有误")
         check(len(meta["jars"]) == len(expected_nested) and declared == expected_nested,
               f"{output}: jars 声明有误")
-        verify_nested_jar(output, libs_dir, jar, "yuiroad", "YuiRoad",
-                          road_version, road_artifact_version, road_repo, exact_mc=mc)
-        verify_nested_jar(output, libs_dir, jar, "yuimorph", "YuiMorph",
-                          morph_version, morph_artifact_version, morph_repo)
+        for mod in bundled_mods:
+            check(mod.mod_id in repos, f"{output}: 未提供 {mod.mod_id} 上游仓库路径")
+            verify_nested_jar(output, libs_dir, jar, mod, mc, repos[mod.mod_id])
     print(f"通过：{output}")
 
 
+def parse_args(argv, bundled_mods):
+    check(argv, "用法：verify_jars.py <version> [upstream_parent_dir] [--repo id=path ...]")
+    version = argv[0]
+    parent_dir = None
+    overrides = {}
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--repo":
+            check(i + 1 < len(argv) and "=" in argv[i + 1], f"参数格式有误：{arg}")
+            mod_id, path = argv[i + 1].split("=", 1)
+            overrides[mod_id] = Path(path)
+            i += 2
+        elif arg.startswith("--repo="):
+            mod_id, path = arg.removeprefix("--repo=").split("=", 1)
+            overrides[mod_id] = Path(path)
+            i += 1
+        else:
+            check(parent_dir is None, f"多余位置参数：{arg}")
+            parent_dir = Path(arg)
+            i += 1
+    if parent_dir is None:
+        parent_dir = Path("..")
+    repos = {mod.mod_id: overrides.get(mod.mod_id, parent_dir / mod.repo_name) for mod in bundled_mods}
+    return version, repos
+
+
 if __name__ == "__main__":
-    version, road_version, road_repo, morph_version, morph_repo = sys.argv[1:]
+    bundled_mods = load_bundled_mods()
+    version, repos = parse_args(sys.argv[1:], bundled_mods)
     with Path("gradle/libs.versions.toml").open("rb") as catalog:
         libs = tomllib.load(catalog)["versions"]
     targets = Path("gradle/minecraft-targets.tsv").read_text(encoding="utf-8").splitlines()
     check(targets, "缺少 Minecraft 构建目标")
     for row in targets:
         mc, java, _ = row.split("\t")
-        verify(mc, java, version, road_version, Path(road_repo), morph_version, Path(morph_repo), libs)
+        verify(mc, java, version, bundled_mods, repos, libs)

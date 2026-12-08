@@ -30,22 +30,22 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew build --no-daemon
 # Python 3.11+；不依赖真实 jar 或 JDK 的回归测试
 python3 -m unittest discover -s tools -v
-# 后四个参数依次为 YuiRoad 版本与仓库、YuiMorph 版本与仓库
-python3 tools/verify_jars.py "$(./gradlew -q printVersion)" 2.0.2 /path/to/YuiRoad 0.5.0 /path/to/YuiMorph
+# 默认按 gradle/bundled-mods.tsv 从上级目录查找各上游仓库；也可用 --repo id=path 单独覆盖
+python3 tools/verify_jars.py "$(./gradlew -q printVersion)" ..
 ```
 
 根 `build` 会跑四版单测并产出 `mod/versions/<mc>/build/libs/TSLmod-<版本>-<mc>.jar`。CI 需要仓库 Actions secret `YUIROAD_READ_TOKEN`（仅授予私有 `Cherry7593/YuiRoad` 的 Contents 只读权限，默认 `GITHUB_TOKEN` 不能跨私库检出）。完整 CI 仅适用于能获得该 secret 的受信任分支或同仓 PR；不要向 fork PR 提供令牌。CI 在隔离的同级目录检出对应 `v<yuiroadVersion>` tag 并构建四个上游包，然后执行相同的构建与核验。
 
-## YuiRoad 与 YuiMorph Jar-in-Jar
+## 上游 Mod Jar-in-Jar 清单（`gradle/bundled-mods.tsv`）
 
-对每个 MC 版本，令 `name=yuiroad-fabric-<yuiroadVersion>+mc<mc>.jar`、`rel=mod/versions/<mc>/build/libs/<name>`。按顺序取第一个存在的文件；相对路径均以 TSLmod 仓库根目录为准：
+所有内嵌上游客户端 Mod 统一登记在 `gradle/bundled-mods.tsv`（制表符分隔：`id`、`repo`、`version`、`group`、`artifact`、`mc_prefix`、`mc_dep_mode`、`token_secret`），供 Gradle 构建、`tools/verify_jars.py` 与 CI 共用。新增公开仓上游 Mod 或升级版本时，通常只需修改这一张清单。
 
-1. `-PyuiroadJarDir=<dir>`：先 `<dir>/<name>`，再 `<dir>/<rel>`。
-2. `-PyuiroadRepo=<dir>`：`<dir>/<rel>`。
-3. `../YuiRoad/<rel>`，再 `../../YuiRoad/<rel>`（兼容独立 worktree）。
-4. `build/yuiroad-cache/<name>`；若无缓存，从 `Cherry7593/YuiRoad` 的 GitHub Release `v<yuiroadVersion>` 下载该文件。`--offline` 不下载。
+对清单中每个 Mod 与每个 MC 版本，令 `name=<artifact>-<version>+<mc_prefix><mc>.jar`、`rel=mod/versions/<mc>/build/libs/<name>`、`repoName=<repo 斜杠后部分>`。按顺序取第一个存在的文件；相对路径均以 TSLmod 仓库根目录为准：
 
-YuiMorph 遵循相同查找顺序（`name=yuimorph-fabric-<yuimorphVersion>+<mc>.jar`，支持 `-PyuimorphJarDir` / `-PyuimorphRepo`、`../YuiMorph`、`../../YuiMorph` 与 `build/yuimorph-cache/`）。
+1. `-P<id>JarDir=<dir>`：先 `<dir>/<name>`，再 `<dir>/<rel>`。
+2. `-P<id>Repo=<dir>`：`<dir>/<rel>`。
+3. `../<repoName>/<rel>`，再 `../../<repoName>/<rel>`（兼容独立 worktree）。
+4. `build/<id>-cache/<name>`；若无缓存，从 `<repo>` 的 GitHub Release `v<version>` 下载该文件。`--offline` 不下载。
 
 Loom 1.19.1 无法 `include(files(...))` 一个没有模块坐标的文件。这里给**选中的原文件**分别声明带 `moe.yui.road:yuiroad-fabric` 与 `moe.yui.morph:yuimorph-fabric` 坐标的 Gradle 变体，再走 Loom 原生 `include`；关闭重压缩，不改上游元数据。Fabric Loader 根据模组 ID 和依赖约束统一解析独立安装与嵌套的上游模组，并递归发现它们各自声明的 `protocol`。核验脚本逐字节比对两份上游原件与嵌入字节，并检查两层声明。
 

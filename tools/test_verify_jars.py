@@ -10,7 +10,7 @@ from unittest.mock import patch
 import warnings
 from zipfile import BadZipFile, ZipFile
 
-from verify_jars import verify
+from verify_jars import BundledMod, load_bundled_mods, parse_args, verify
 
 
 def archive(entries):
@@ -30,6 +30,11 @@ class VerifyTest(unittest.TestCase):
         self.dir = Path(f'mod/versions/{self.mc}/build/libs')
         for root in (Path('.'), Path('upstream-road'), Path('upstream-morph')):
             (root / self.dir).mkdir(parents=True)
+        self.bundled = [
+            BundledMod('yuiroad', 'Cherry7593/YuiRoad', '2.0.1', 'moe.yui.road', 'yuiroad-fabric', 'mc', 'exact'),
+            BundledMod('yuimorph', 'Cherry7593/YuiMorph', '0.5.0', 'moe.yui.morph', 'yuimorph-fabric', '', 'any'),
+        ]
+        self.repos = {'yuiroad': Path('upstream-road'), 'yuimorph': Path('upstream-morph')}
         self.road_name = 'yuiroad-fabric-2.0.1+mc26.3.jar'
         self.road_path = 'META-INF/jars/' + self.road_name
         self.road_protocol = 'META-INF/jars/protocol-2.0.1.jar'
@@ -67,8 +72,23 @@ class VerifyTest(unittest.TestCase):
             entries.append((self.client.replace('.', '/') + '.class', client_header))
         (self.dir / 'TSLmod-0.2.1-26.3.jar').write_bytes(archive(entries))
         with contextlib.redirect_stdout(io.StringIO()):
-            verify(self.mc, java, '0.2.1', '2.0.1', Path('upstream-road'),
-                   '0.5.0', Path('upstream-morph'), {'fabric-loader': '1', 'fabric-kotlin': '2'})
+            verify(self.mc, java, '0.2.1', self.bundled, self.repos, {'fabric-loader': '1', 'fabric-kotlin': '2'})
+
+    def test_loads_manifest_and_parses_repo_overrides(self):
+        manifest = Path('bundled-mods.tsv')
+        manifest.write_text(
+            '# comment\n'
+            'yuiroad\tCherry7593/YuiRoad\t2.0.2\tmoe.yui.road\tyuiroad-fabric\tmc\texact\tYUIROAD_READ_TOKEN\n'
+            'yuimorph\tCherry7593/YuiMorph\t0.5.0\tmoe.yui.morph\tyuimorph-fabric\t\tany\t\n',
+            encoding='utf-8',
+        )
+        mods = load_bundled_mods(manifest)
+        self.assertEqual([m.mod_id for m in mods], ['yuiroad', 'yuimorph'])
+        self.assertEqual(mods[0].jar_name('26.3'), 'yuiroad-fabric-2.0.2+mc26.3.jar')
+        self.assertEqual(mods[1].jar_name('26.3'), 'yuimorph-fabric-0.5.0+26.3.jar')
+        ver, repos = parse_args(['0.2.1', '/parent', '--repo', 'yuimorph=/custom/morph'], mods)
+        self.assertEqual(ver, '0.2.1')
+        self.assertEqual(repos, {'yuiroad': Path('/parent/YuiRoad'), 'yuimorph': Path('/custom/morph')})
 
     def test_offline_with_additional_upstream_dependency(self):
         with patch.dict(os.environ, PATH=''):

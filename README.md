@@ -1,6 +1,6 @@
 # TSLmod
 
-TSL 服务器官方 Fabric 客户端主模组，采用分模块架构，按服务端协议按需启用各功能，不干扰原版单人或其他服务器。`0.2.1` 内置对应 Minecraft 版本的 **YuiRoad 2.0.2** 与 **YuiMorph 0.5.0**（无需另装 YuiRoad、YuiMorph 或它们的 `protocol` 包），并在服务端宣告对应协议后启用聊天页签与信标核心工作台。
+TSL 服务器官方 Fabric 客户端主模组，采用分模块架构，按服务端协议按需启用各功能，不干扰原版单人或其他服务器。`0.2.2` 内置对应 Minecraft 版本的 **YuiRoad 2.0.2** 与 **YuiMorph 0.5.0**（无需另装 YuiRoad、YuiMorph 或它们的 `protocol` 包），并在服务端宣告对应协议后启用聊天页签与信标核心工作台。
 
 ## 安装
 
@@ -11,7 +11,7 @@ TSL 服务器官方 Fabric 客户端主模组，采用分模块架构，按服�
 | 26.2 | 25+ | `0.161.0+26.2` |
 | 26.3 | 25+ | `0.165.0+26.3` |
 
-使用 Fabric Loader **0.19.5 或更新**，在客户端 `mods/` 安装匹配游戏版本的 Fabric API、Fabric Language Kotlin **1.14.2+kotlin.2.4.21 或更新**，再放入一个 `TSLmod-0.2.1-<游戏版本>.jar`。不要同时放入四个版本。
+使用 Fabric Loader **0.19.5 或更新**，在客户端 `mods/` 安装匹配游戏版本的 Fabric API、Fabric Language Kotlin **1.14.2+kotlin.2.4.21 或更新**，再放入一个 `TSLmod-0.2.2-<游戏版本>.jar`。不要同时放入四个版本。
 
 ## 聊天提醒与快捷设置
 

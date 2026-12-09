@@ -2,6 +2,7 @@ package cn.zenoxs.tslmod.client.chat
 
 import cn.zenoxs.tslmod.client.TslModClient
 import cn.zenoxs.tslmod.chat.ChatCopyLayout
+import cn.zenoxs.tslmod.chat.ChatFadeTicks
 import cn.zenoxs.tslmod.chat.ChatLine
 import cn.zenoxs.tslmod.client.mixin.chat.ChatComponentTabAccessor
 import net.minecraft.ChatFormatting
@@ -22,11 +23,14 @@ import net.minecraft.client.GuiMessageTag
 *///?}
 
 /**
- * 频道分栏的显示层：选中频道的协议行放进一个独立的原版 [ChatComponent]（下称分栏实例），
- * 聊天框打开时由 ChatScreenTabRouteMixin 把绘制、点击、悬停、滚动改接到它。
+ * 频道分栏的显示层：选中频道的协议行与系统透传行放进一个独立的原版 [ChatComponent]（下称分栏实例），
+ * 聊天框打开时由 ChatScreenTabRouteMixin 把绘制、点击、悬停、滚动改接到它；合上聊天框且开启
+ * “左下栏跟随当前频道”时，GuiChatHudRouteMixin 把左下角 HUD 也改画它（[routeHud]）。
  *
- * - `all` 页签、状态未就绪、聊天框关闭（HUD）时一律是原版 ChatComponent，本类不改原版内容。
+ * - `all` 页签、状态未就绪时一律是原版 ChatComponent，本类不改原版内容。
  * - 分栏实例不经过 ChatListener / addMessage：不写 [CHAT] 日志、不触发旁白、不回灌原版聊天。
+ * - 每条消息的 addedTime 取首次实时到达时的 tick（[ChatFadeTicks]）；纯历史行给已淡出的旧 tick，
+ *   重建分栏不会把一屏旧消息弹到左下角。
  * - 只在客户端主线程调用。
  */
 object ChatTabView {
@@ -36,11 +40,18 @@ object ChatTabView {
     private const val MAX_MESSAGES = 100
     private const val CACHE_SIZE = 1024
 
-    private data class Entry(val id: String, val json: String, val timestamp: Long)
+    /** [system] 非空时是原版透传来的系统行（保留原样式）；相等只比较 id 与原文。 */
+    private class Entry(val id: String, val json: String, val timestamp: Long, val system: GuiMessage? = null) {
+        override fun equals(other: Any?) = other is Entry && other.id == id && other.json == json
+        override fun hashCode() = id.hashCode() * 31 + json.hashCode()
+    }
 
     private var tab: ChatComponent? = null
     private var shownTab: String? = null
     private val shown = ArrayDeque<Entry>()
+    private val fade = ChatFadeTicks()
+    /** 已显示的行刚变成实时（历史先到、实时回显后到）：它在分栏里还是旧 tick，下次刷新需整体重建。 */
+    private var refade = false
     private val decoded = object : LinkedHashMap<String, Pair<String, Component>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, Component>>) =
             size > CACHE_SIZE
@@ -53,6 +64,14 @@ object ChatTabView {
         shownTab = null
         shown.clear()
         decoded.clear()
+        fade.clear()
+        refade = false
+    }
+
+    /** 一条消息（频道协议行或确认后的系统行）实时到达：记下首次到达的 tick，供淡出复用。 */
+    @JvmStatic
+    fun arrived(id: String) {
+        if (fade.arrived(id, guiTicks()) && shown.any { it.id == id }) refade = true
     }
 
     /** 收到频道包或选中页签变化后由父模块调用。只追加新行时保留滚动位置，否则整体重建。 */
@@ -68,12 +87,15 @@ object ChatTabView {
             clear()
             return
         }
-        val lines = state.lines(id)
-        val window = if (lines.size > MAX_MESSAGES) lines.subList(lines.size - MAX_MESSAGES, lines.size) else lines
-        val entries = window.map { Entry(it.messageId, it.componentJson, it.timestamp) }
+        val lines = state.lines(id).map { Entry(it.messageId, it.componentJson, it.timestamp) }
+        val system = ChatTabs.systemLines
+        // 稳定排序：同一时间戳时频道行在前（系统行时间戳已夹在已见频道行之后）。
+        val merged = if (system.isEmpty()) lines else
+            (lines + system.map { Entry(it.id, "", it.timestamp, it.payload) }).sortedBy { it.timestamp }
+        val entries = if (merged.size > MAX_MESSAGES) merged.subList(merged.size - MAX_MESSAGES, merged.size) else merged
         val chat = tab ?: ChatComponent(Minecraft.getInstance()).also { tab = it }
         syncFilter(chat)
-        val from = if (!forceRebuild && id == shownTab) appendFrom(shown, entries) else -1
+        val from = if (!forceRebuild && !refade && id == shownTab) appendFrom(shown, entries) else -1
         if (from < 0) {
             rebuild(chat, id, entries)
         } else {
@@ -93,6 +115,25 @@ object ChatTabView {
         syncFilter(chat)
         return chat
     }
+
+    /**
+     * 合上聊天框时左下角 HUD 取聊天组件（GuiChatHudRouteMixin / ChatAlertHud）：开启“左下栏跟随当前频道”
+     * 且选中具体频道时返回分栏实例，否则原样返回原版。
+     */
+    @JvmStatic
+    fun routeHud(vanilla: ChatComponent): ChatComponent {
+        if (!ChatTabs.hudFollows()) return vanilla
+        val id = ChatTabs.state.selected
+        if (id != shownTab) refresh()
+        val chat = tab
+        if (chat == null || id != shownTab) return vanilla
+        syncFilter(chat)
+        return chat
+    }
+
+    /** 只认原版实例；分栏实例自己的入队不算（避免把分栏内容再透传回来）。只在已连上服务器后调用。 */
+    @JvmStatic
+    fun isVanilla(chat: ChatComponent): Boolean = chat !== tab && chat === vanillaChat()
 
     @JvmStatic
     fun onChatClosed() {
@@ -138,6 +179,7 @@ object ChatTabView {
             shown.addLast(entry)
         }
         shownTab = id
+        refade = false
         // 原版 rescaleChat = 滚回底部 + 按当前宽度与可见过滤器重排显示行
         chat.rescaleChat()
         if (scroll > 0) chat.scrollChat(scroll)
@@ -155,15 +197,20 @@ object ChatTabView {
 
     /** 外观与原版服务端系统消息一致（ChatListener 收到系统消息时用的来源与标签）。 */
     private fun message(entry: Entry): GuiMessage {
-        val body = component(entry.id, entry.json) ?: Component.literal("[频道消息无法显示，请查看综合]")
+        val ticks = fade.addedTime(entry.id, guiTicks())
+        val system = entry.system
+        val body = system?.content() ?: component(entry.id, entry.json) ?: Component.literal("[频道消息无法显示，请查看综合]")
         val content = if (TslModClient.config.chat.showTimestamps) Component.empty()
             .append(Component.literal(ChatCopyLayout.timestamp(entry.timestamp)).withStyle(ChatFormatting.GRAY))
             .append(body) else body
+        // 系统行保留原版来源与标签（含点击/悬停事件的原 Component）；签名不带入分栏，删除签名消息只影响原版。
         //? if >=26.1 {
-        return GuiMessage(guiTicks(), content, null, GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.systemSinglePlayer())
+        if (system != null) return GuiMessage(ticks, content, null, system.source(), system.tag())
+        return GuiMessage(ticks, content, null, GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.systemSinglePlayer())
         //?} else {
-        /*val tag = if (Minecraft.getInstance().isSingleplayer) GuiMessageTag.systemSinglePlayer() else GuiMessageTag.system()
-        return GuiMessage(guiTicks(), content, null, tag)
+        /*if (system != null) return GuiMessage(ticks, content, null, system.tag())
+        val tag = if (Minecraft.getInstance().isSingleplayer) GuiMessageTag.systemSinglePlayer() else GuiMessageTag.system()
+        return GuiMessage(ticks, content, null, tag)
         *///?}
     }
 
@@ -176,6 +223,7 @@ object ChatTabView {
         // 原版队列最新在前，shown 最新在后；取原文，不靠字符串匹配去除时间戳。
         val index = (chat as ChatComponentTabAccessor).`tslmod$allMessages`().indexOfFirst { it === message }
         val entry = shown.getOrNull(shown.lastIndex - index) ?: return null
+        entry.system?.let { return it.content().plainOrNull() }
         return component(entry.id, entry.json)?.plainOrNull()
     }
 
@@ -222,7 +270,7 @@ object ChatTabView {
         /*Minecraft.getInstance().gui.chat
         *///?}
 
-    private fun guiTicks(): Int =
+    internal fun guiTicks(): Int =
         //? if >=26.2 {
         Minecraft.getInstance().gui.hud.guiTicks
         //?} else {

@@ -97,6 +97,25 @@ class ChatStateTest {
         assertEquals(1, s.unread("local")); s.markSelectedRead(); assertEquals(0, s.unread("local"))
     }
 
+    @Test fun `reading the followed HUD marks only the selected view read and still counts others`() {
+        // ChatTabs 在合上聊天框、左下角正显示该分栏时以 browsing = true 投递实时消息。
+        fun msg(id: String, n: Int, text: String = "hi", peer: String? = null) =
+            s.accept(Packet.Message(id, ChatLine("m$n", n.toLong(), "Bob", "{}", peer)), browsing = true, self = "Me") { text }
+        snapshot("global", "local", "pm"); s.select("local")
+        msg("local", 1, "@Me 看这里"); msg("global", 2, "@Me 全服"); msg("pm", 3, peer = "Alex")
+        assertEquals(0, s.unread("local")); assertEquals(0, s.mentionCount("local"))
+        assertEquals(1, s.unread("global")); assertEquals(1, s.mentionCount("global")); assertEquals(1, s.unread("pm"))
+
+        s.select("pm:Alex"); msg("pm", 4, peer = "Alex"); msg("pm", 5, peer = "Bob")
+        assertEquals(0, s.unread("pm:Alex")); assertEquals(1, s.unread("pm:Bob"))
+        s.select("pm"); msg("pm", 6, peer = "Carl"); assertEquals(0, s.unread("pm"))
+
+        // 有界面盖着 / F1：browsing = false，照常累计。
+        s.select("global"); s.accept(Packet.Message("global", row(7)), browsing = false); assertEquals(1, s.unread("global"))
+        // 综合页签保持原有规则：浏览时具体频道照常记未读。
+        s.select("all"); msg("local", 8); assertEquals(1, s.unread("local"))
+    }
+
     @Test fun `invalid packet aborts partial snapshots without touching published state`() {
         snapshot("global"); history("global", true, false, 1)
         s.accept(Packet.State("local", null, listOf(ch("local")), true, false)); s.discardPartial()

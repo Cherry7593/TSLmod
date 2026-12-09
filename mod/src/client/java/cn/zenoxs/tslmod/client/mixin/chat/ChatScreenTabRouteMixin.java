@@ -19,7 +19,10 @@ import net.minecraft.client.gui.Hud;
 /*import net.minecraft.client.gui.Gui;
 *///?}
 
-/** Only redirect the focused view and its hit testing/paging. Drafts, input history, HUD and incoming chat stay vanilla. */
+/**
+ * Only redirect the focused view and its hit testing/paging. Drafts, input history and incoming chat stay vanilla;
+ * the closed-chat HUD is routed separately by GuiChatHudRouteMixin.
+ */
 @Mixin(ChatScreen.class)
 public abstract class ChatScreenTabRouteMixin {
     @WrapOperation(method = {

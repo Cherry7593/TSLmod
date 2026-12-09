@@ -21,9 +21,19 @@ object ChatTabLayout {
     /** 页签区与右侧“发往”提示之间至少留的空。 */
     const val CHIP_GAP = 6
     const val SETTINGS_ROW = 15
-    class SettingsPanel(width: Int, height: Int, private val count: Int) {
+    const val SETTINGS_WIDTH = 138
+    /** 设置行左右内边距（标签从 left+5 画起，“开/关”右对齐到 right-5）。 */
+    const val SETTINGS_INSET = 5
+    /** 标签与右侧“开/关”之间至少留的空。 */
+    const val SETTINGS_STATUS_GAP = 12
+
+    /**
+     * [labelWidth] / [statusWidth] 是最宽标签与最宽状态文字的像素宽；放不下时面板向左加宽（不超出屏幕），
+     * 保证“左下栏跟随当前频道”这类长标签不压到开关状态。
+     */
+    class SettingsPanel(width: Int, height: Int, private val count: Int, labelWidth: Int = 0, statusWidth: Int = 0) {
         val right = width - EDGE
-        val left = maxOf(EDGE, right - 138)
+        val left = maxOf(EDGE, right - maxOf(SETTINGS_WIDTH, SETTINGS_INSET * 2 + labelWidth + SETTINGS_STATUS_GAP + statusWidth))
         val bottom = rowTop(height) - 2
         val top = bottom - (count + 1) * SETTINGS_ROW - 2
         fun contains(x: Double, y: Double) = x >= left && x < right && y >= top && y < bottom

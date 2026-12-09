@@ -61,7 +61,7 @@ internal object PmPopupPainter {
                 end = f.closeX
                 if (f.closeX >= f.x + 1) label("×", f.closeX + 3, y, if (mouseX >= f.closeX) pink else text)
             }
-            if (!picker && TslModClient.config.chat.showUnreadBadge) {
+            if (!picker && TslModClient.config.chat.showPmUnreadBadge) {
                 ChatTabLayout.badgeText(state.unread(id))?.let { badge ->
                     val left = end - c.font.width(badge) - 4
                     if (left > f.x + 14) {

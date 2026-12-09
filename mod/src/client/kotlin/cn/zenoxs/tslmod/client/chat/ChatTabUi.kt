@@ -1,6 +1,7 @@
 package cn.zenoxs.tslmod.client.chat
 
 import cn.zenoxs.tslmod.client.TslModClient
+import cn.zenoxs.tslmod.chat.ChatHudPolicy
 import cn.zenoxs.tslmod.chat.ChatTabLayout
 import cn.zenoxs.tslmod.chat.PmPopup
 import cn.zenoxs.tslmod.chat.ChatTabLayout.ARROW_WIDTH
@@ -159,7 +160,7 @@ object ChatTabUi {
         if (!TslModClient.config.chat.tabsEnabled) return null
         val state = ChatTabs.state
         val channels = state.channels
-        val showBadge = TslModClient.config.chat.showUnreadBadge
+        val cfg = TslModClient.config.chat
         val viewing = state.selected
         val peerView = viewing.takeIf { it.startsWith("$PM:") }?.substringAfter(':')?.takeIf { it.isNotBlank() }
         val all = Tab(ALL, "综合", TEXT, muted = false, canSpeak = true, unread = 0, badge = null, isChannel = false)
@@ -174,7 +175,9 @@ object ChatTabUi {
                 canSpeak = ch.canSpeak,
                 unread = unread,
                 mentions = state.mentionCount(ch.id),
-                badge = if (showBadge && !ch.muted) ChatTabLayout.badgeText(unread) else null,
+                // 普通频道看“频道未读红点”，私聊看“私聊未读红点”；折叠箭头与提示都跟着可见徽标走。
+                badge = if (ChatHudPolicy.showBadge(ch.id, ch.muted, cfg.showUnreadBadge, cfg.showPmUnreadBadge))
+                    ChatTabLayout.badgeText(unread) else null,
             )
         }
         val selectedId = if (peerView != null) PM else viewing

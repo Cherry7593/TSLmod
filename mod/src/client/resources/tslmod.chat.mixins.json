@@ -8,7 +8,8 @@
     "ChatMentionSuggestionsMixin",
     "ChatScreenTabRouteMixin",
     "ChatComponentTabMixin",
-    "ChatComponentTabAccessor"
+    "ChatComponentTabAccessor",
+    "GuiChatHudRouteMixin"
   ],
   "injectors": {"defaultRequire": 1}
 }

@@ -27,6 +27,26 @@ class ChatTabLayoutTest {
         }
     }
 
+    @Test fun `seven settings rows keep a clear gap between the longest label and its status`() {
+        val cjk = 9 // 原版字体中文字形宽 8 + 1 像素间距
+        val label = "左下栏跟随当前频道".length * cjk
+        val status = cjk
+        for (w in listOf(320, 427, 1920)) {
+            val p = ChatTabLayout.SettingsPanel(w, 240, 7, label, status)
+            assertEquals(ChatTabLayout.SETTINGS_WIDTH, p.right - p.left) // 定稿文案放得下，宽度不变
+            val gap = (p.right - ChatTabLayout.SETTINGS_INSET - status) - (p.left + ChatTabLayout.SETTINGS_INSET + label)
+            assertTrue(gap >= ChatTabLayout.SETTINGS_STATUS_GAP, "gap=$gap")
+            assertTrue(p.top >= 0 && p.bottom < ChatTabLayout.rowTop(240))
+            for (i in 0..6) assertEquals(i, p.rowAt(p.left + 1.0, p.switchY(i) + 1.0))
+            assertNull(p.rowAt(p.left + 1.0, p.bottom.toDouble()))
+        }
+        // 资源包放大字体时面板向左加宽，仍保证间距，但不超出屏幕。
+        val wide = ChatTabLayout.SettingsPanel(1920, 240, 7, 200, 20)
+        assertEquals(ChatTabLayout.SETTINGS_INSET * 2 + 200 + ChatTabLayout.SETTINGS_STATUS_GAP + 20, wide.right - wide.left)
+        val narrow = ChatTabLayout.SettingsPanel(150, 240, 7, 200, 20)
+        assertEquals(ChatTabLayout.EDGE, narrow.left)
+    }
+
     @Test
     fun `row sits between vanilla messages and input box`() {
         val h = 240

@@ -18,7 +18,12 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 
 data class ChatConfig(
     val tabsEnabled: Boolean = true,
+    /** 合上聊天框时左下角也显示当前选中的频道（选“综合”时仍是原版）。 */
+    val hudFollowsTab: Boolean = true,
+    /** 普通频道页签上的未读红点；键名沿用旧版“未读红点”。 */
     val showUnreadBadge: Boolean = true,
+    /** 私聊页签与私聊联系人列表里的未读红点。 */
+    val showPmUnreadBadge: Boolean = true,
     val showClosedHudAlert: Boolean = true,
     val showTimestamps: Boolean = false,
     val ctrlClickCopy: Boolean = true,
@@ -104,10 +109,10 @@ data class TslModConfig(
             }
 
             val chatObj = obj["chat"] as? JsonObject
-            fun chatFlag(nestedKey: String, legacyKey: String, fallback: Boolean): Boolean {
+            fun chatFlag(nestedKey: String, legacyKey: String?, fallback: Boolean): Boolean {
                 val nested = chatObj?.get(nestedKey) as? JsonPrimitive
                 if (nested?.isBoolean == true) return nested.asBoolean
-                val legacy = obj[legacyKey] as? JsonPrimitive
+                val legacy = legacyKey?.let { obj[it] as? JsonPrimitive }
                 return if (legacy?.isBoolean == true) legacy.asBoolean else fallback
             }
 
@@ -116,7 +121,10 @@ data class TslModConfig(
                 schemaVersion = version,
                 chat = ChatConfig(
                     tabsEnabled = chatFlag("tabsEnabled", "chatTabsEnabled", chatDefaults.tabsEnabled),
+                    // 新键没有旧版平铺写法：缺失或类型不对时用默认值。
+                    hudFollowsTab = chatFlag("hudFollowsTab", null, chatDefaults.hudFollowsTab),
                     showUnreadBadge = chatFlag("showUnreadBadge", "showUnreadBadge", chatDefaults.showUnreadBadge),
+                    showPmUnreadBadge = chatFlag("showPmUnreadBadge", null, chatDefaults.showPmUnreadBadge),
                     showClosedHudAlert = chatFlag("showClosedHudAlert", "showClosedHudAlert", chatDefaults.showClosedHudAlert),
                     showTimestamps = chatFlag("showTimestamps", "showTimestamps", chatDefaults.showTimestamps),
                     ctrlClickCopy = chatFlag("ctrlClickCopy", "ctrlClickCopy", chatDefaults.ctrlClickCopy),

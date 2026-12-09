@@ -23,9 +23,12 @@ internal object ChatAlertHud {
             val pm = state.unread("pm"); val mentions = state.totalMentions
             if (pm == 0 && mentions == 0) return@attachElementAfter
             val labels = ChatAlertSummary.labels(pm, mentions)
-            val chat = ChatTabView.vanillaChat()
+            // 与左下角实际绘制的是同一个组件（跟随频道时是分栏），按仍可见（含淡出中）的行避让。
+            val chat = ChatTabView.routeHud(ChatTabView.vanillaChat())
             val access = chat as ChatComponentTabAccessor
-            val rows = minOf(chat.linesPerPage, access.`tslmod$trimmedMessages`().size)
+            val now = ChatTabView.guiTicks()
+            val ages = access.`tslmod$trimmedMessages`().asSequence().take(chat.linesPerPage).map { now - it.addedTime() }.toList()
+            val rows = ChatAlertSummary.visibleRows(ages, chat.linesPerPage)
             val height = mc.font.lineHeight + 4
             val y = ChatAlertSummary.top(g.guiHeight(), rows, access.`tslmod$lineHeight`(), mc.options.chatScale().get(), height)
             val x = 2

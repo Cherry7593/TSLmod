@@ -3,7 +3,17 @@ package cn.zenoxs.tslmod.client.chat
 import cn.zenoxs.tslmod.client.TslModClient
 import cn.zenoxs.tslmod.chat.PmPopup
 import cn.zenoxs.tslmod.chat.ChatCodec
+import cn.zenoxs.tslmod.chat.ChatHudPolicy
+import cn.zenoxs.tslmod.chat.ChatPassthrough
 import cn.zenoxs.tslmod.chat.ChatSession
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
+import net.minecraft.client.gui.components.ChatComponent
+import net.minecraft.network.chat.MessageSignature
+//? if >=26.1 {
+import net.minecraft.client.multiplayer.chat.GuiMessage
+//?} else {
+/*import net.minecraft.client.GuiMessage
+*///?}
 import cn.zenoxs.tslmod.chat.Packet
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
@@ -40,11 +50,19 @@ private class ChannelPayload(val bytes: ByteArray) : CustomPacketPayload {
 }
 
 object ChatTabs {
+    /** 非频道系统/指令消息透传：只听原版 ChatComponent 的入队，按协议指纹去重。 */
+    private val passthrough = ChatPassthrough<GuiMessage>()
     private val session = ChatSession<ClientPacketListener> {
         ChatTabUi.closePopup()
+        passthrough.reset()
         ChatTabView.reset()
     }
     val state get() = session.state
+
+    /** 已确认的系统透传行，最旧在前；只在具体频道分栏里混排，综合页签就是原版本身。 */
+    val systemLines: List<ChatPassthrough.Item<GuiMessage>> get() = passthrough.items
+
+    private fun monotonicMillis() = System.nanoTime() / 1_000_000
 
     fun install(version: String) {
         //? if >=26.1 {
@@ -59,10 +77,18 @@ object ChatTabs {
             if (session.receivingFrom(ctx.client().connection)) {
                 val packet = ChatCodec.decode(payload.bytes)
                 if (packet == null) state.discardPartial() else {
-                    val browsing = TslModClient.config.chat.tabsEnabled && chatOpen()
+                    var systemChanged = false
+                    if (packet is Packet.Message) {
+                        // 记下首次实时到达的 tick；登记协议指纹，供原版镜像去重。
+                        ChatTabView.arrived(packet.line.messageId)
+                        // 返回 true：撤回了误透传副本，或首次校时重排了系统行。
+                        systemChanged = passthrough.channelMessage(ChatTabView.plainText(packet.line), packet.line.timestamp,
+                            monotonicMillis(), System.currentTimeMillis())
+                    }
+                    val browsing = browsing()
                     session.accept(packet, browsing, ctx.client().user.name, ChatTabView::plainText, ::refreshOnline)
                     if (packet is Packet.State && state.channels.none { it.id == "pm" }) ChatTabUi.closePmPopup()
-                    if (browsing) ChatTabView.refresh()
+                    if (browsing || systemChanged || hudFollows()) ChatTabView.refresh()
                 }
             }
         }
@@ -79,7 +105,52 @@ object ChatTabs {
             }
         }
         ClientPlayConnectionEvents.DISCONNECT.register { handler, _ -> session.disconnect(handler) }
+        // 待定缓冲到期仍未配对到协议包：确认为系统消息，立刻以实时 tick 显示在当前分栏。
+        ClientTickEvents.END_CLIENT_TICK.register { _ ->
+            val flushed = passthrough.tick(monotonicMillis())
+            if (flushed.isEmpty()) return@register
+            flushed.forEach { ChatTabView.arrived(it.id) }
+            if (chatOpen() || hudFollows()) ChatTabView.refresh()
+        }
     }
+
+    /**
+     * ChatComponentTabMixin 在任何 ChatComponent 入队时调用；只处理原版实例，分栏实例自己的入队忽略（防递归）。
+     * 不改变原版消息、日志或旁白。
+     */
+    @JvmStatic
+    fun onVanillaMessage(chat: ChatComponent, message: GuiMessage) {
+        if (!state.ready || !ChatTabView.isVanilla(chat)) return
+        val text = try { message.content().string } catch (_: RuntimeException) { return }
+        passthrough.vanillaMessage(text, message, monotonicMillis(), System.currentTimeMillis())
+    }
+
+    /** 原版按签名删除玩家消息（举报/撤回）：同步撤掉透传副本，分栏不再保留已删除的原文。 */
+    @JvmStatic
+    fun onVanillaDelete(chat: ChatComponent, signature: MessageSignature) {
+        if (!state.ready || !ChatTabView.isVanilla(chat)) return
+        if (passthrough.retract { it.signature() == signature } && (chatOpen() || hudFollows())) ChatTabView.refresh()
+    }
+
+    /** 合上聊天框时左下角是否改画当前分栏。 */
+    fun hudFollows(): Boolean {
+        val cfg = TslModClient.config.chat
+        return ChatHudPolicy.follows(cfg.tabsEnabled, cfg.hudFollowsTab, state.ready, state.selected)
+    }
+
+    /** 玩家此刻直接看得到左下角的分栏（无任何界面、未按 F1）。 */
+    fun hudReading(): Boolean {
+        val mc = Minecraft.getInstance()
+        //? if >=26.2 {
+        return ChatHudPolicy.hudReading(hudFollows(), mc.gui.screen() != null, mc.gui.overlay() != null, mc.gui.hud.isHidden)
+        //?} else {
+        /*return ChatHudPolicy.hudReading(hudFollows(), mc.screen != null, mc.overlay != null, mc.options.hideGui)
+        *///?}
+    }
+
+    /** 实时消息是否算“正在看”：匹配当前视图的消息不计未读、不计 @你。 */
+    private fun browsing(): Boolean =
+        ChatHudPolicy.browsing(TslModClient.config.chat.tabsEnabled, chatOpen(), hudReading())
 
     fun chatOpen(): Boolean {
         val mc = Minecraft.getInstance()

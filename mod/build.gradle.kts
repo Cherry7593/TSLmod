@@ -121,7 +121,13 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-    workingDir(temporaryDir) // Fabric 的测试日志只写入 build/。
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+    systemProperty("junit.jupiter.execution.timeout.default", "60 s")
+    systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "separate_thread")
+    // 测配置读写不需要启动 Minecraft 的滚动日志；各测试 JVM 单独输出到 stderr。
+    systemProperty("log4j.provider", "org.apache.logging.log4j.simple.internal.SimpleProvider")
+    systemProperty("org.apache.logging.log4j.simplelog.level", "warn")
+    workingDir(temporaryDir)
 }
 
 tasks.withType<ProcessResources>().configureEach {

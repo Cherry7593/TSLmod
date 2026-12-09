@@ -1,4 +1,12 @@
 {
   "key.category.tslmod.tsl": "TSL",
-  "key.tslmod.beacon_preview": "切换信标范围 3D 预览"
+  "key.tslmod.beacon_preview": "切换信标范围 3D 预览",
+  "tslmod.xaero.status.active": "[TSL小地图] 已开启同步，当前维度已补全 %s 个区域（队列 %s）",
+  "tslmod.xaero.status.no_xaero": "[TSL小地图] 未检测到 Xaero 世界地图模组，已自动跳过同步",
+  "tslmod.xaero.status.unsupported": "[TSL小地图] 当前服务器未开启小地图同步",
+  "tslmod.xaero.status.disabled": "[TSL小地图] 你已关闭小地图自动同步，输入 /tslxaero toggle 可重新开启",
+  "tslmod.xaero.toggle.enabled": "[TSL小地图] 已开启进服自动同步小地图",
+  "tslmod.xaero.toggle.disabled": "[TSL小地图] 已关闭进服自动同步小地图",
+  "tslmod.xaero.sync.started": "[TSL小地图] 正在同步你周围的服务器地图区域…",
+  "tslmod.xaero.sync.unavailable": "[TSL小地图] 当前无法同步，请确认已安装 Xaero 世界地图且处于支持同步的服务器"
 }

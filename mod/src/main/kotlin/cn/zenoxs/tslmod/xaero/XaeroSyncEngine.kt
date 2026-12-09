@@ -1,0 +1,262 @@
+package cn.zenoxs.tslmod.xaero
+
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicInteger
+
+/** 一轮同步的不可变上下文；[generation] 过期后，属于它的任何结果都会被丢弃。 */
+data class XaeroSyncContext(
+    val generation: Int,
+    val serverId: String,
+    val baseUrl: String,
+    /** 静态站维度目录名（已校验）。 */
+    val dim: String,
+    /** 当前 Xaero 多人世界地表缓存目录。 */
+    val folder: Path,
+    val mode: MergeMode,
+    val overwriteOlderLocal: Boolean,
+)
+
+/** 已下载并校验通过、等待在主线程提交的区域；[temp] 在提交或丢弃前由它独占。 */
+class PreparedRegion(
+    val context: XaeroSyncContext,
+    val pos: RegionPos,
+    val temp: Path,
+    val remote: RemoteRegion,
+    /** 下载前看到的本地状态；null 表示当时缺失，提交时只做“不覆盖”发布。 */
+    val expectedLocal: LocalRegion?,
+)
+
+fun interface XaeroSyncHost {
+    /** 在工作线程回调；实现方必须最终调用 [XaeroSyncEngine.commit] 或 [XaeroSyncEngine.discard]。 */
+    fun onPrepared(prepared: PreparedRegion)
+}
+
+/**
+ * 小地图同步调度核心（纯 JDK，不依赖 Minecraft / Xaero）：
+ * 按优先级把区域任务投给后台线程池，拉取桶索引（带 TTL 缓存与退避），按合并策略决定是否下载，
+ * 下载后写临时文件并校验，再交给宿主在主线程提交。代际号用于断线/切服/切维度时一刀切取消；
+ * 会话级缓存在 [reset] 时整体换新，迟到的旧响应只能写进已被丢弃的旧对象。
+ */
+class XaeroSyncEngine(
+    private val fetcher: XaeroFetcher,
+    private val executor: ExecutorService,
+    private val host: XaeroSyncHost,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private class SessionState {
+        val buckets = XaeroBucketCache()
+        val backoff = XaeroBackoff()
+        val bucketLocks = ConcurrentHashMap<XaeroBucketCache.Key, Any>()
+        val completed = ConcurrentHashMap<String, AtomicInteger>()
+        val metadata = ConcurrentHashMap<Path, XaeroSyncMetadata>()
+    }
+
+    private val generation = AtomicInteger()
+    @Volatile private var state = SessionState()
+    /** 区域键 → 所属代际；同代内去重，跨代不会误删新任务的占位。 */
+    private val pending = ConcurrentHashMap<String, Int>()
+    private val futures = ConcurrentHashMap<String, Future<*>>()
+    /** 正被某次准备独占的临时文件；跨代际共享，防止新旧任务互删同名临时文件。 */
+    private val tempOwners = ConcurrentHashMap.newKeySet<Path>()
+
+    val currentGeneration get() = generation.get()
+    val queued get() = pending.size
+
+    fun completed(serverId: String, dim: String) = state.completed["$serverId/$dim"]?.get() ?: 0
+
+    /** 取消进行中的任务并开启新代际；保留桶缓存与统计（用于切维度、重新规划）。 */
+    fun cancel(): Int {
+        val next = generation.incrementAndGet()
+        futures.values.forEach { it.cancel(true) }
+        futures.clear()
+        pending.clear()
+        (executor as? ThreadPoolExecutor)?.purge()
+        return next
+    }
+
+    /** 断线、切服或收到新配置：取消一切并换上全新的缓存、退避与统计。 */
+    fun reset(): Int {
+        state = SessionState()
+        return cancel()
+    }
+
+    /**
+     * 以 [center] 为圆心规划一轮；返回新排队的区域数。过期上下文直接忽略。
+     * 不在新窗口内、尚未开始的旧排队任务会被撤掉，避免一路跑图时队列无限堆积。
+     */
+    fun plan(context: XaeroSyncContext, center: RegionPos, radius: Int): Int {
+        if (stale(context)) return 0
+        val window = XaeroRegionMath.plan(center, radius)
+        val keys = window.mapTo(HashSet()) { pendingKey(context, it) }
+        for ((key, future) in futures) {
+            if (future.isDone) futures.remove(key, future)
+            else if (key !in keys && future.cancel(false)) {
+                futures.remove(key, future)
+                pending.remove(key, context.generation)
+            }
+        }
+        (executor as? ThreadPoolExecutor)?.purge()
+        val session = state
+        var scheduled = 0
+        for (pos in window) {
+            val key = pendingKey(context, pos)
+            if (pending.putIfAbsent(key, context.generation) != null) continue
+            try {
+                futures[key] = executor.submit { runRegion(session, context, pos, key) }
+                scheduled++
+            } catch (_: RejectedExecutionException) {
+                pending.remove(key, context.generation)
+                break
+            }
+        }
+        return scheduled
+    }
+
+    private fun runRegion(session: SessionState, context: XaeroSyncContext, pos: RegionPos, key: String) {
+        var handedOff = false
+        try {
+            if (stale(context)) return
+            val prepared = prepare(session, context, pos) ?: return
+            if (stale(context)) { release(prepared); return }
+            handedOff = true
+            host.onPrepared(prepared)
+        } catch (_: IOException) {
+            if (!stale(context)) session.backoff.failure(regionKey(context, pos), clock())
+        } finally {
+            if (!handedOff) pending.remove(key, context.generation)
+        }
+    }
+
+    private fun prepare(session: SessionState, context: XaeroSyncContext, pos: RegionPos): PreparedRegion? {
+        val regionKey = regionKey(context, pos)
+        if (!session.backoff.allowed(regionKey, clock())) return null
+        val bucket = XaeroRegionMath.bucketOf(pos)
+        val index = bucket(session, context, bucket) ?: return null
+        val remote = index.regions[pos] ?: return null
+        if (XaeroRegionFiles.targetBlocked(context.folder, pos)) return null
+        val local = XaeroRegionFiles.localState(context.folder, pos)
+        if (!decide(session, context, pos, remote, local).download) return null
+        if (stale(context)) return null
+        val result = fetcher.get(XaeroSyncCodec.regionUrl(context.baseUrl, context.dim, pos), XaeroRegionFiles.MAX_ZIP_BYTES)
+        if (stale(context)) return null
+        return when (result) {
+            is FetchResult.Ok -> {
+                if (result.bytes.size.toLong() != remote.s) {
+                    // 桶索引与文件不一致（站点正在更新）：丢弃旧索引并退避。
+                    session.buckets.invalidate(XaeroBucketCache.Key(context.dim, bucket))
+                    session.backoff.failure(regionKey, clock())
+                    return null
+                }
+                val tempPath = context.folder.resolve(XaeroRegionFiles.tempName(pos))
+                if (!tempOwners.add(tempPath)) return null // 旧代际任务仍持有该临时文件，下一轮再试。
+                val temp = try {
+                    XaeroRegionFiles.writeTemp(context.folder, pos, result.bytes)
+                } catch (e: IOException) {
+                    tempOwners.remove(tempPath)
+                    throw e
+                }
+                if (temp == null) {
+                    tempOwners.remove(tempPath)
+                    session.backoff.failure(regionKey, clock())
+                    return null
+                }
+                session.backoff.success(regionKey)
+                PreparedRegion(context, pos, temp, remote, local)
+            }
+            FetchResult.NotFound -> {
+                session.buckets.invalidate(XaeroBucketCache.Key(context.dim, bucket))
+                session.backoff.failure(regionKey, clock())
+                null
+            }
+            is FetchResult.Failed -> {
+                session.backoff.failure(regionKey, clock())
+                null
+            }
+        }
+    }
+
+    private fun bucket(session: SessionState, context: XaeroSyncContext, bucket: RegionPos): XaeroBucketIndex? {
+        val key = XaeroBucketCache.Key(context.dim, bucket)
+        val lock = session.bucketLocks.computeIfAbsent(key) { Any() }
+        synchronized(lock) {
+            when (val cached = session.buckets.get(key, clock())) {
+                is XaeroBucketCache.Entry.Present -> return cached.index
+                XaeroBucketCache.Entry.Missing -> return null
+                null -> {}
+            }
+            val backoffKey = "bucket:${context.dim}/${bucket.key}"
+            if (!session.backoff.allowed(backoffKey, clock()) || stale(context)) return null
+            val result = fetcher.get(XaeroSyncCodec.bucketUrl(context.baseUrl, context.dim, bucket), XaeroBucketIndex.MAX_BYTES.toLong())
+            if (stale(context)) return null // 迟到的响应不进缓存
+            return when (result) {
+                is FetchResult.Ok -> {
+                    val index = XaeroBucketIndex.parse(result.bytes, context.dim, bucket)
+                    if (index == null) session.backoff.failure(backoffKey, clock())
+                    else { session.backoff.success(backoffKey); session.buckets.putPresent(key, index, clock()) }
+                    index
+                }
+                FetchResult.NotFound -> { session.backoff.success(backoffKey); session.buckets.putMissing(key, clock()); null }
+                is FetchResult.Failed -> { session.backoff.failure(backoffKey, clock()); null }
+            }
+        }
+    }
+
+    private fun decide(session: SessionState, context: XaeroSyncContext, pos: RegionPos, remote: RemoteRegion, local: LocalRegion?): MergeDecision {
+        val record = metadataFor(session, context.folder).get(context.serverId, context.dim, pos)
+        return XaeroMergePolicy.decide(context.mode, context.overwriteOlderLocal, local, record, remote)
+    }
+
+    /**
+     * 在主线程调用：重新确认代际与合并决策（玩家可能刚刚存过盘），再提交并记录元数据。
+     * 原本缺失的区域用“不覆盖”方式发布：期间若 Xaero 抢先写出了文件，保留玩家的那份。
+     * 返回 true 表示已写入目标文件，调用方应通知 Xaero 刷新。
+     */
+    fun commit(prepared: PreparedRegion): Boolean {
+        val context = prepared.context
+        val session = state
+        try {
+            if (stale(context)) return false
+            val local = XaeroRegionFiles.localState(context.folder, prepared.pos)
+            if (local != prepared.expectedLocal || !decide(session, context, prepared.pos, prepared.remote, local).download) return false
+            val written = if (local == null) {
+                XaeroRegionFiles.publishNew(prepared.temp, context.folder, prepared.pos, prepared.remote.mtimeMs) ?: return false
+            } else {
+                XaeroRegionFiles.commit(prepared.temp, context.folder, prepared.pos, prepared.remote.mtimeMs)
+            }
+            val meta = metadataFor(session, context.folder)
+            meta.put(context.serverId, context.dim, prepared.pos, SyncedRecord(prepared.remote.t, written.mtimeMs, written.size))
+            try { meta.save(context.folder) } catch (_: IOException) {} // 元数据只影响后续判断，写不进去也不回滚区域。
+            session.completed.computeIfAbsent("${context.serverId}/${context.dim}") { AtomicInteger() }.incrementAndGet()
+            return true
+        } catch (_: IOException) {
+            if (!stale(context)) session.backoff.failure(regionKey(context, prepared.pos), clock())
+            return false
+        } finally {
+            release(prepared)
+            pending.remove(pendingKey(context, prepared.pos), context.generation)
+        }
+    }
+
+    /** 宿主决定暂不提交（例如 Xaero 正在存盘该区域）：删除临时文件，下一轮再试。 */
+    fun discard(prepared: PreparedRegion) {
+        release(prepared)
+        pending.remove(pendingKey(prepared.context, prepared.pos), prepared.context.generation)
+    }
+
+    private fun release(prepared: PreparedRegion) {
+        try { Files.deleteIfExists(prepared.temp) } catch (_: IOException) {}
+        tempOwners.remove(prepared.temp)
+    }
+
+    private fun metadataFor(session: SessionState, folder: Path) = session.metadata.computeIfAbsent(folder) { XaeroSyncMetadata.load(it) }
+    private fun stale(context: XaeroSyncContext) = context.generation != generation.get()
+    private fun pendingKey(context: XaeroSyncContext, pos: RegionPos) = "${context.dim}/${pos.key}"
+    private fun regionKey(context: XaeroSyncContext, pos: RegionPos) = "${context.serverId}/${context.dim}/${pos.key}"
+}

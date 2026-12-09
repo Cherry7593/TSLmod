@@ -8,7 +8,6 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
@@ -96,26 +95,30 @@ object XaeroRegionFiles {
 
     /**
      * 发布原本缺失的区域，绝不覆盖已存在的文件：先设好 mtime，再用硬链接原子地“仅在不存在时创建”。
-     * 目标已被抢先创建时返回 null（并删除临时文件）。文件系统不支持硬链接时退回不带 REPLACE_EXISTING 的移动。
+     * 目标已被抢先创建、或文件系统不支持硬链接（无法保证原子不覆盖）时返回 null 并删除临时文件，宁可跳过也不冒险。
+     * 指纹取自发布前的临时文件，发布后 Xaero 再存盘会改变指纹，从而被识别为玩家本地图。
      */
     fun publishNew(temp: Path, folder: Path, pos: RegionPos, mtimeMs: Long): LocalRegion? {
         val target = folder.resolve(fileName(pos))
         try {
-            Files.setLastModifiedTime(temp, FileTime.fromMillis(mtimeMs))
+            val fingerprint = stamp(temp, mtimeMs)
             try {
                 Files.createLink(target, temp)
-            } catch (_: FileAlreadyExistsException) {
-                return null
             } catch (_: UnsupportedOperationException) {
-                try { Files.move(temp, target) } catch (_: FileAlreadyExistsException) { return null }
+                return null
             } catch (_: FileSystemException) {
-                if (Files.exists(target, NOFOLLOW_LINKS)) return null
-                try { Files.move(temp, target) } catch (_: FileAlreadyExistsException) { return null }
+                return null // 含 FileAlreadyExistsException
             }
+            return fingerprint
         } finally {
             Files.deleteIfExists(temp)
         }
-        return localState(folder, pos) ?: throw IOException("写入后找不到 $target")
+    }
+
+    private fun stamp(temp: Path, mtimeMs: Long): LocalRegion {
+        Files.setLastModifiedTime(temp, FileTime.fromMillis(mtimeMs))
+        val attrs = Files.readAttributes(temp, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        return LocalRegion(attrs.lastModifiedTime().toMillis(), attrs.size())
     }
 
     /** 原子覆盖目标并把 mtime 设为服务端版本时间；返回写盘后的本地指纹。 */
@@ -126,15 +129,16 @@ object XaeroRegionFiles {
             throw IOException("目标不是普通文件，拒绝覆盖：$target")
         }
         try {
+            // 先在临时文件上定好 mtime 与指纹，发布后不再触碰目标，避免把 Xaero 紧随其后的存盘误记成同步器版本。
+            val fingerprint = stamp(temp, mtimeMs)
             try {
                 Files.move(temp, target, REPLACE_EXISTING, ATOMIC_MOVE)
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(temp, target, REPLACE_EXISTING)
             }
+            return fingerprint
         } finally {
             Files.deleteIfExists(temp)
         }
-        Files.setLastModifiedTime(target, FileTime.fromMillis(mtimeMs))
-        return localState(folder, pos) ?: throw IOException("写入后找不到 $target")
     }
 }

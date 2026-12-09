@@ -60,9 +60,8 @@ class XaeroSyncMetadata private constructor(private val records: MutableMap<Stri
 
         fun load(folder: Path): XaeroSyncMetadata {
             val bytes = try {
-                val file = folder.resolve(FILE_NAME)
-                if (Files.size(file) > MAX_BYTES) return empty()
-                Files.readAllBytes(file)
+                Files.newInputStream(folder.resolve(FILE_NAME)).use { it.readNBytes(MAX_BYTES + 1) }
+                    .takeIf { it.size <= MAX_BYTES } ?: return empty()
             } catch (_: NoSuchFileException) {
                 return empty()
             } catch (_: IOException) {

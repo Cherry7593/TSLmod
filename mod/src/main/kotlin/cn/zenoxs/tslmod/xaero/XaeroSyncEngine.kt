@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** 一轮同步的不可变上下文；[generation] 过期后，属于它的任何结果都会被丢弃。 */
@@ -53,7 +54,8 @@ class XaeroSyncEngine(
     private class SessionState {
         val buckets = XaeroBucketCache()
         val backoff = XaeroBackoff()
-        val bucketLocks = ConcurrentHashMap<XaeroBucketCache.Key, Any>()
+        /** 固定分段锁：同一桶串行拉取，不随跑图范围增长。 */
+        val bucketLocks = Array(32) { Any() }
         val completed = ConcurrentHashMap<String, AtomicInteger>()
         val metadata = ConcurrentHashMap<Path, XaeroSyncMetadata>()
     }
@@ -62,7 +64,12 @@ class XaeroSyncEngine(
     @Volatile private var state = SessionState()
     /** 区域键 → 所属代际；同代内去重，跨代不会误删新任务的占位。 */
     private val pending = ConcurrentHashMap<String, Int>()
-    private val futures = ConcurrentHashMap<String, Future<*>>()
+    /** 排队任务的认领令牌：工作线程开始执行或规划器撤回时原子地抢占，二者只会有一个成功。 */
+    private class Task(val generation: Int) {
+        val claimed = AtomicBoolean()
+        @Volatile var future: Future<*>? = null
+    }
+    private val tasks = ConcurrentHashMap<String, Task>()
     /** 正被某次准备独占的临时文件；跨代际共享，防止新旧任务互删同名临时文件。 */
     private val tempOwners = ConcurrentHashMap.newKeySet<Path>()
 
@@ -74,8 +81,8 @@ class XaeroSyncEngine(
     /** 取消进行中的任务并开启新代际；保留桶缓存与统计（用于切维度、重新规划）。 */
     fun cancel(): Int {
         val next = generation.incrementAndGet()
-        futures.values.forEach { it.cancel(true) }
-        futures.clear()
+        tasks.values.forEach { it.claimed.set(true); it.future?.cancel(true) }
+        tasks.clear()
         pending.clear()
         (executor as? ThreadPoolExecutor)?.purge()
         return next
@@ -95,11 +102,13 @@ class XaeroSyncEngine(
         if (stale(context)) return 0
         val window = XaeroRegionMath.plan(center, radius)
         val keys = window.mapTo(HashSet()) { pendingKey(context, it) }
-        for ((key, future) in futures) {
-            if (future.isDone) futures.remove(key, future)
-            else if (key !in keys && future.cancel(false)) {
-                futures.remove(key, future)
-                pending.remove(key, context.generation)
+        for ((key, task) in tasks) {
+            if (task.future?.isDone == true) tasks.remove(key, task)
+            else if (key !in keys && task.claimed.compareAndSet(false, true)) {
+                // 只撤回尚未开始的任务；正在执行的任务自己会释放占位。
+                task.future?.cancel(false)
+                tasks.remove(key, task)
+                pending.remove(key, task.generation)
             }
         }
         (executor as? ThreadPoolExecutor)?.purge()
@@ -108,10 +117,13 @@ class XaeroSyncEngine(
         for (pos in window) {
             val key = pendingKey(context, pos)
             if (pending.putIfAbsent(key, context.generation) != null) continue
+            val task = Task(context.generation)
             try {
-                futures[key] = executor.submit { runRegion(session, context, pos, key) }
+                tasks[key] = task
+                task.future = executor.submit { if (task.claimed.compareAndSet(false, true)) runRegion(session, context, pos, key) }
                 scheduled++
             } catch (_: RejectedExecutionException) {
+                tasks.remove(key, task)
                 pending.remove(key, context.generation)
                 break
             }
@@ -125,8 +137,13 @@ class XaeroSyncEngine(
             if (stale(context)) return
             val prepared = prepare(session, context, pos) ?: return
             if (stale(context)) { release(prepared); return }
-            handedOff = true
-            host.onPrepared(prepared)
+            try {
+                host.onPrepared(prepared)
+                handedOff = true
+            } catch (e: RuntimeException) {
+                release(prepared) // 移交失败：回收临时文件与占位，不泄漏
+                throw e
+            }
         } catch (_: IOException) {
             if (!stale(context)) session.backoff.failure(regionKey(context, pos), clock())
         } finally {
@@ -184,7 +201,7 @@ class XaeroSyncEngine(
 
     private fun bucket(session: SessionState, context: XaeroSyncContext, bucket: RegionPos): XaeroBucketIndex? {
         val key = XaeroBucketCache.Key(context.dim, bucket)
-        val lock = session.bucketLocks.computeIfAbsent(key) { Any() }
+        val lock = session.bucketLocks[Math.floorMod(key.hashCode(), session.bucketLocks.size)]
         synchronized(lock) {
             when (val cached = session.buckets.get(key, clock())) {
                 is XaeroBucketCache.Entry.Present -> return cached.index

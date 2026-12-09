@@ -111,8 +111,7 @@ object XaeroSyncClient {
             if (XaeroSyncPayload.TYPE.id() in ids) client.execute { if (session.unregister(handler)) clear() }
         }
         ClientPlayConnectionEvents.DISCONNECT.register { handler, client ->
-            // 先同步作废代际，确保断线瞬间起任何后台结果都不会再落盘。
-            engine.reset()
+            // 作废与提交都在主线程串行执行：断线之后排到的提交回调会看到 round 已清空而丢弃。
             client.execute { if (session.disconnect(handler)) clear() }
         }
         ClientTickEvents.END_CLIENT_TICK.register { tick(it) }
@@ -164,7 +163,7 @@ object XaeroSyncClient {
         if (!active) return
         val level = mc.level
         // 切维度（或退出世界）立刻作废旧轮次，不等冷却、也不等 Xaero 就绪。
-        round?.let { if (level == null || it.dimension != level.dimension()) { engine.cancel(); round = null; cooldown = 0 } }
+        round?.let { if (level == null || it.dimension != level.dimension()) { engine.cancel(); round = null; lastPlan = null; cooldown = 0 } }
         if (cooldown > 0) { cooldown--; return }
         if (level == null) return
         val player = mc.player ?: return

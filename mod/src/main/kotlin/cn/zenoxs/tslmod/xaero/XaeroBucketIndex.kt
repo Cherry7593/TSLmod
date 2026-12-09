@@ -95,6 +95,8 @@ class XaeroBackoff(private val baseMs: Long = 5_000L, private val maxMs: Long = 
 
     @Synchronized
     fun failure(key: String, now: Long): Long {
+        // 早已过了重试时间且又过了一个最大周期的旧条目没有保留价值，顺手清掉以防无限增长。
+        if (states.size >= 256) states.values.removeIf { now >= it.retryAt + maxMs }
         val failures = (states[key]?.failures ?: 0) + 1
         val shift = (failures - 1).coerceAtMost(20)
         val delay = (baseMs shl shift).coerceIn(baseMs, maxMs)

@@ -5,6 +5,7 @@ import cn.zenoxs.tslmod.chat.ChatTabLayout
 import cn.zenoxs.tslmod.chat.ChatTabLayout.SETTINGS_ROW as ROW
 import cn.zenoxs.tslmod.client.TslModClient
 import cn.zenoxs.tslmod.client.mixin.chat.ChatScreenAccessor
+import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.ChatScreen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
@@ -15,9 +16,12 @@ internal class ChatSettingsMenu(private val screen: ChatScreen) {
     private data class Switch(val label: String, val enabled: (ChatConfig) -> Boolean, val toggle: (ChatConfig) -> ChatConfig)
     private companion object {
         const val TITLE = "TSL 聊天设置"
+        const val TABS = 0
         val switches = listOf(
             Switch("频道页签", { it.tabsEnabled }, { it.copy(tabsEnabled = !it.tabsEnabled) }),
-            Switch("未读红点", { it.showUnreadBadge }, { it.copy(showUnreadBadge = !it.showUnreadBadge) }),
+            Switch("左下栏跟随当前频道", { it.hudFollowsTab }, { it.copy(hudFollowsTab = !it.hudFollowsTab) }),
+            Switch("频道未读红点", { it.showUnreadBadge }, { it.copy(showUnreadBadge = !it.showUnreadBadge) }),
+            Switch("私聊未读红点", { it.showPmUnreadBadge }, { it.copy(showPmUnreadBadge = !it.showPmUnreadBadge) }),
             Switch("关闭聊天时提醒", { it.showClosedHudAlert }, { it.copy(showClosedHudAlert = !it.showClosedHudAlert) }),
             Switch("消息时间戳", { it.showTimestamps }, { it.copy(showTimestamps = !it.showTimestamps) }),
             Switch("Ctrl + 点击复制", { it.ctrlClickCopy }, { it.copy(ctrlClickCopy = !it.ctrlClickCopy) }),
@@ -31,7 +35,9 @@ internal class ChatSettingsMenu(private val screen: ChatScreen) {
     private val input get() = (screen as ChatScreenAccessor).`tslmod$input`()
     private val rowTop get() = ChatTabLayout.rowTop(screen.height)
     private val right get() = screen.width - ChatTabLayout.EDGE
-    private val panel get() = ChatTabLayout.SettingsPanel(screen.width, screen.height, switches.size)
+    private val font get() = Minecraft.getInstance().font
+    private val panel get() = ChatTabLayout.SettingsPanel(screen.width, screen.height, switches.size,
+        switches.maxOf { font.width(it.label) }, maxOf(font.width("开"), font.width("关")))
 
     fun gearHit(x: Double, y: Double) = x >= ChatTabLayout.gearX(screen.width) && x < right &&
         y >= rowTop && y < rowTop + ChatTabLayout.ROW_HEIGHT
@@ -56,9 +62,10 @@ internal class ChatSettingsMenu(private val screen: ChatScreen) {
         val next = current.copy(chat = nextChat)
         failed = !TslModClient.updateConfig(next)
         if (!failed) {
-            if (index == 0 && nextChat.tabsEnabled) ChatTabs.state.markSelectedRead()
+            if (index == TABS && nextChat.tabsEnabled) ChatTabs.state.markSelectedRead()
+            // 切换跟随 / 红点 / 时间戳等都立刻按新设置重建分栏，页签与左下角下一帧即生效。
             ChatTabView.presentationChanged()
-            if (index == 0) close()
+            if (index == TABS) close()
         }
     }
 

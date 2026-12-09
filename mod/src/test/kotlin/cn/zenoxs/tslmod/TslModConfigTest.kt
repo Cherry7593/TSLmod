@@ -95,6 +95,26 @@ class TslModConfigTest {
     }
 
     @Test
+    fun `HUD follow and PM badge flags default on for old files and round-trip independently`() {
+        val input = """{"schemaVersion":1,"chat":{"tabsEnabled":true,"showUnreadBadge":false,"futureFlag":"x"}}"""
+        Files.writeString(file, input)
+        val old = TslModConfig.load(file)
+        assertEquals(ChatConfig(showUnreadBadge = false, hudFollowsTab = true, showPmUnreadBadge = true), old.chat)
+        assertEquals(input, Files.readString(file)) // 读取不自动改写
+
+        val next = old.copy(chat = old.chat.copy(hudFollowsTab = false, showPmUnreadBadge = false))
+        next.save(file)
+        assertEquals(next, TslModConfig.load(file))
+        val chat = JsonParser.parseString(Files.readString(file)).asJsonObject["chat"].asJsonObject
+        assertFalse(chat["hudFollowsTab"].asBoolean); assertFalse(chat["showPmUnreadBadge"].asBoolean)
+        assertFalse(chat["showUnreadBadge"].asBoolean); assertEquals("x", chat["futureFlag"].asString)
+
+        // 新键没有旧版平铺写法：顶层同名键不生效，类型不对回落默认。
+        Files.writeString(file, """{"hudFollowsTab":false,"showPmUnreadBadge":false,"chat":{"hudFollowsTab":"no","showPmUnreadBadge":0}}""")
+        assertEquals(TslModConfig(), TslModConfig.load(file))
+    }
+
+    @Test
     fun `mistyped new flags use their individual defaults`() {
         Files.writeString(file, """{"showClosedHudAlert":null,"showTimestamps":1,"ctrlClickCopy":"false"}""")
         assertEquals(TslModConfig(), TslModConfig.load(file))

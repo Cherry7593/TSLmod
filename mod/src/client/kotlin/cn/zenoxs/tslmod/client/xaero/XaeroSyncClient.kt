@@ -72,6 +72,7 @@ object XaeroSyncClient {
     private var lastPlan: PlanKey? = null
     private var forcePlan = false
     private var cooldown = 0
+    private var retryBlockedCount = 0
 
     fun install(version: String) {
         //? if >=26.1 {
@@ -129,6 +130,7 @@ object XaeroSyncClient {
         round = null
         lastPlan = null
         forcePlan = false
+        retryBlockedCount = 0
     }
 
     /** 当前是否满足同步条件：装了 Xaero、玩家开启、服务端开启。 */
@@ -148,6 +150,7 @@ object XaeroSyncClient {
         lastPlan = null
         forcePlan = true
         cooldown = 0
+        retryBlockedCount = 0
     }
 
     /** 玩家关闭自动同步：取消进行中的任务，保留服务端配置以便重新开启。 */
@@ -214,6 +217,12 @@ object XaeroSyncClient {
             }
             if (!XaeroBridge.canWrite(current.target, current.dimension, prepared.pos)) {
                 engine.discard(prepared)
+                // 玩家脚下区域瞬间正被 MapWriter 写入时，短暂退避后自动重试几次，避免这一圈被永久跳过。
+                if (retryBlockedCount < 5) {
+                    retryBlockedCount++
+                    forcePlan = true
+                    cooldown = 60
+                }
                 return@execute
             }
             if (engine.commit(prepared)) {

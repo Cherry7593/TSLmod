@@ -274,4 +274,24 @@ class XaeroSyncEngineTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `transient bucket failure schedules retry so skipped inner regions recover`() {
+        val e = engine()
+        val p = RegionPos(0, 0)
+        val bucketUrl = "$base/overworld/buckets/0_0.json"
+        responses[bucketUrl] = FetchResult.Failed("timeout")
+        responses["$base/overworld/regions/0_0.zip"] = FetchResult.Ok(region(1))
+        e.plan(context(e), p, 0)
+        assertFalse(Files.exists(file(p)))
+        assertFalse(e.consumeDueRetry(), "退避未到期前不应触发重试")
+
+        now += 5_000L
+        assertTrue(e.consumeDueRetry(), "退避到期后应触发一次补拉")
+        assertFalse(e.consumeDueRetry(), "消费后不应重复触发")
+
+        bucket(RegionPos(0, 0), mapOf(p to (1_700_000_000L to region(1))))
+        e.plan(context(e), p, 0)
+        assertTrue(Files.exists(file(p)))
+    }
 }

@@ -87,7 +87,7 @@ object XaeroSyncClient {
         val factory = ThreadFactory { r ->
             Thread(r, "TSLmod-XaeroSync-${threads.incrementAndGet()}").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
         }
-        val executor = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, LinkedBlockingQueue(), factory).apply { allowCoreThreadTimeOut(true) }
+        val executor = ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, LinkedBlockingQueue(), factory).apply { allowCoreThreadTimeOut(true) }
         engine = XaeroSyncEngine(XaeroHttpFetcher("TSLmod/$version"), executor, ::onPrepared)
 
         // Fabric 在客户端主线程调用 play 接收器；旧连接的回包一律丢弃。
@@ -175,7 +175,11 @@ object XaeroSyncClient {
         val center = XaeroRegionMath.regionOf(player.blockX, player.blockZ)
         val radius = XaeroRegionMath.effectiveRadius(TslModClient.config.xaero.radius, cfg.defaultRadius)
         val previous = lastPlan
-        // 中心区域、维度与半径都没变时什么也不做；只有跨区、切维度、新配置或手动同步才规划。
+        // 若上一轮有区域因瞬时网络失败/退避被跳过且退避已到期，自动补拉一次，避免脚下中心出现空洞。
+        if (!forcePlan && engine.queued == 0 && engine.consumeDueRetry()) {
+            forcePlan = true
+        }
+        // 中心区域、维度与半径都没变时什么也不做；只有跨区、切维度、新配置、自动补拉或手动同步才规划。
         if (!forcePlan && previous != null && previous.dimension == dimension && previous.center == center && previous.radius == radius) return
         cooldown = 20 // 每秒至多尝试一次，Xaero 未就绪时也不会每 tick 反射。
 

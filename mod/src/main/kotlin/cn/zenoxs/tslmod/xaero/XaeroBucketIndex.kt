@@ -93,6 +93,10 @@ class XaeroBackoff(private val baseMs: Long = 5_000L, private val maxMs: Long = 
     @Synchronized
     fun allowed(key: String, now: Long): Boolean = states[key]?.let { now >= it.retryAt } ?: true
 
+    /** 若当前仍在退避窗口内，返回到期时间戳；已可重试返回 null。 */
+    @Synchronized
+    fun retryAt(key: String, now: Long): Long? = states[key]?.retryAt?.takeIf { now < it }
+
     @Synchronized
     fun failure(key: String, now: Long): Long {
         // 早已过了重试时间且又过了一个最大周期的旧条目没有保留价值，顺手清掉以防无限增长。

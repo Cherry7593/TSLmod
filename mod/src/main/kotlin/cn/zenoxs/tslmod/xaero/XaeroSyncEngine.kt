@@ -58,6 +58,8 @@ class XaeroSyncEngine(
         val bucketLocks = Array(32) { Any() }
         val completed = ConcurrentHashMap<String, AtomicInteger>()
         val metadata = ConcurrentHashMap<Path, XaeroSyncMetadata>()
+        /** 某区域因桶/单区网络退避被跳过时记下最早可补拉时间，待退避到期后由主循环自动补齐（防止中心挖空）。 */
+        @Volatile var retryAfterMs: Long = Long.MAX_VALUE
     }
 
     private val generation = AtomicInteger()
@@ -75,6 +77,20 @@ class XaeroSyncEngine(
 
     val currentGeneration get() = generation.get()
     val queued get() = pending.size
+
+    /** 若本轮有区域因瞬时网络失败/退避被跳过且退避已到期，返回 true 并消费该标记，提醒宿主重新规划补齐。 */
+    fun consumeDueRetry(): Boolean {
+        val session = state
+        val due = session.retryAfterMs
+        if (due == Long.MAX_VALUE || clock() < due) return false
+        session.retryAfterMs = Long.MAX_VALUE
+        return true
+    }
+
+    private fun scheduleRetryAt(session: SessionState, retryAtMs: Long) {
+        val current = session.retryAfterMs
+        if (retryAtMs < current) session.retryAfterMs = retryAtMs
+    }
 
     fun completed(serverId: String, dim: String) = state.completed["$serverId/$dim"]?.get() ?: 0
 
@@ -145,7 +161,11 @@ class XaeroSyncEngine(
                 throw e
             }
         } catch (_: IOException) {
-            if (!stale(context)) session.backoff.failure(regionKey(context, pos), clock())
+            if (!stale(context)) {
+                val now = clock()
+                val delay = session.backoff.failure(regionKey(context, pos), now)
+                scheduleRetryAt(session, now + delay)
+            }
         } finally {
             if (!handedOff) pending.remove(key, context.generation)
         }
@@ -153,7 +173,12 @@ class XaeroSyncEngine(
 
     private fun prepare(session: SessionState, context: XaeroSyncContext, pos: RegionPos): PreparedRegion? {
         val regionKey = regionKey(context, pos)
-        if (!session.backoff.allowed(regionKey, clock())) return null
+        val now = clock()
+        val regionRetryAt = session.backoff.retryAt(regionKey, now)
+        if (regionRetryAt != null) {
+            scheduleRetryAt(session, regionRetryAt)
+            return null
+        }
         val bucket = XaeroRegionMath.bucketOf(pos)
         val index = bucket(session, context, bucket) ?: return null
         val remote = index.regions[pos] ?: return null
@@ -193,7 +218,9 @@ class XaeroSyncEngine(
                 null
             }
             is FetchResult.Failed -> {
-                session.backoff.failure(regionKey, clock())
+                val failNow = clock()
+                val delay = session.backoff.failure(regionKey, failNow)
+                scheduleRetryAt(session, failNow + delay)
                 null
             }
         }
@@ -209,18 +236,33 @@ class XaeroSyncEngine(
                 null -> {}
             }
             val backoffKey = "bucket:${context.dim}/${bucket.key}"
-            if (!session.backoff.allowed(backoffKey, clock()) || stale(context)) return null
+            val now = clock()
+            val bucketRetryAt = session.backoff.retryAt(backoffKey, now)
+            if (bucketRetryAt != null) {
+                scheduleRetryAt(session, bucketRetryAt)
+                return null
+            }
+            if (stale(context)) return null
             val result = fetcher.get(XaeroSyncCodec.bucketUrl(context.baseUrl, context.dim, bucket), XaeroBucketIndex.MAX_BYTES.toLong())
             if (stale(context)) return null // 迟到的响应不进缓存
             return when (result) {
                 is FetchResult.Ok -> {
                     val index = XaeroBucketIndex.parse(result.bytes, context.dim, bucket)
-                    if (index == null) session.backoff.failure(backoffKey, clock())
-                    else { session.backoff.success(backoffKey); session.buckets.putPresent(key, index, clock()) }
+                    if (index == null) {
+                        val failNow = clock()
+                        scheduleRetryAt(session, failNow + session.backoff.failure(backoffKey, failNow))
+                    } else {
+                        session.backoff.success(backoffKey)
+                        session.buckets.putPresent(key, index, clock())
+                    }
                     index
                 }
                 FetchResult.NotFound -> { session.backoff.success(backoffKey); session.buckets.putMissing(key, clock()); null }
-                is FetchResult.Failed -> { session.backoff.failure(backoffKey, clock()); null }
+                is FetchResult.Failed -> {
+                    val failNow = clock()
+                    scheduleRetryAt(session, failNow + session.backoff.failure(backoffKey, failNow))
+                    null
+                }
             }
         }
     }

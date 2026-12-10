@@ -26,11 +26,12 @@ fun interface XaeroFetcher {
     fun get(url: String, maxBytes: Long): FetchResult
 }
 
-/** JDK `HttpClient` 实现：连接超时 8s，响应（含正文）超时 15s，正文边收边限长。 */
+/** JDK `HttpClient` 实现：单次连接超时 5s（遇瞬时跨境丢包自动轻重试 1 次），响应超时 15s，正文边收边限长。 */
 class XaeroHttpFetcher(
     private val userAgent: String,
-    private val connectTimeout: Duration = Duration.ofSeconds(8),
+    private val connectTimeout: Duration = Duration.ofSeconds(5),
     private val readTimeout: Duration = Duration.ofSeconds(15),
+    private val maxAttempts: Int = 2,
 ) : XaeroFetcher {
     private val client: HttpClient = HttpClient.newBuilder()
         .connectTimeout(connectTimeout)
@@ -44,6 +45,18 @@ class XaeroHttpFetcher(
         } catch (e: Exception) {
             return FetchResult.Failed("bad url: ${e.message}")
         }
+        var last: FetchResult = FetchResult.Failed("no attempts")
+        for (attempt in 1..maxAttempts.coerceAtLeast(1)) {
+            val result = getOnce(request, maxBytes)
+            if (result !is FetchResult.Failed || result.reason == "interrupted" || result.reason == "unsafe redirect" || result.reason == "body too large") {
+                return result
+            }
+            last = result
+        }
+        return last
+    }
+
+    private fun getOnce(request: HttpRequest, maxBytes: Long): FetchResult {
         val future = client.sendAsync(request) { info ->
             val declared = info.headers().firstValueAsLong("Content-Length").orElse(-1L)
             if (info.statusCode() != 200 || declared > maxBytes) RejectingSubscriber() else LimitedSubscriber(maxBytes)

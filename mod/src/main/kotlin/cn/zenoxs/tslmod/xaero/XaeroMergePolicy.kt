@@ -15,18 +15,20 @@ data class LocalRegion(val mtimeMs: Long, val size: Long)
 /** 本同步器上次写入该区域时记下的来源版本与写盘后的文件指纹。 */
 data class SyncedRecord(val t: Long, val mtimeMs: Long, val size: Long)
 
-enum class MergeDecision(val download: Boolean) {
+enum class MergeDecision(val download: Boolean, val mergeMissing: Boolean = false) {
     /** 本地没有该区域，补全。 */
     DOWNLOAD_MISSING(true),
     /** 本地文件由同步器写入且未被玩家改动，服务端有更新版本。 */
     UPDATE_SYNCED(true),
     /** 本地文件明显早于服务端（超过宽限期），按设置升级。 */
     UPGRADE_OLDER_LOCAL(true),
+    /** 本地已有玩家探索文件，但可能仍有未探索的黑色空区块：仅合并补全本地缺失区块，玩家已探索区块原样保留。 */
+    MERGE_MISSING_CHUNKS(true, mergeMissing = true),
     /** 本地已是同步器写入的同一版本。 */
     UP_TO_DATE(false),
-    /** 本地由玩家探索生成，且不早于服务端：保留玩家新图。 */
+    /** 本地由玩家探索生成，且本版服务端已合并/无需改动：保留玩家新图。 */
     KEEP_LOCAL_NEWER(false),
-    /** 其他保留本地的情况（`missing_only`、宽限期内、或关闭了升级旧图）。 */
+    /** 其他保留本地的情况（宽限期内或关闭了升级旧图且已合并过当前服务端版本）。 */
     KEEP_LOCAL(false),
 }
 
@@ -42,16 +44,28 @@ object XaeroMergePolicy {
         remote: RemoteRegion,
     ): MergeDecision {
         if (local == null) return MergeDecision.DOWNLOAD_MISSING
-        if (mode == MergeMode.MISSING_ONLY) return MergeDecision.KEEP_LOCAL
         val untouchedSinceSync = record != null && record.mtimeMs == local.mtimeMs && record.size == local.size
         if (untouchedSinceSync) {
-            return if (remote.t > record.t) MergeDecision.UPDATE_SYNCED else MergeDecision.UP_TO_DATE
+            if (remote.t <= record.t) return MergeDecision.UP_TO_DATE
+            return if (mode == MergeMode.MISSING_ONLY) MergeDecision.MERGE_MISSING_CHUNKS else MergeDecision.UPDATE_SYNCED
+        }
+        val alreadyMergedRemote = record != null && record.t >= remote.t
+        if (mode == MergeMode.MISSING_ONLY) {
+            return if (alreadyMergedRemote) MergeDecision.KEEP_LOCAL else MergeDecision.MERGE_MISSING_CHUNKS
         }
         val remoteMs = remote.mtimeMs
-        if (local.mtimeMs >= remoteMs) return MergeDecision.KEEP_LOCAL_NEWER
-        if (local.mtimeMs + GRACE_MS < remoteMs) {
-            return if (overwriteOlderLocal) MergeDecision.UPGRADE_OLDER_LOCAL else MergeDecision.KEEP_LOCAL
+        if (local.mtimeMs >= remoteMs) {
+            return if (alreadyMergedRemote) MergeDecision.KEEP_LOCAL_NEWER else MergeDecision.MERGE_MISSING_CHUNKS
         }
-        return MergeDecision.KEEP_LOCAL
+        if (local.mtimeMs + GRACE_MS < remoteMs) {
+            return if (overwriteOlderLocal) {
+                MergeDecision.UPGRADE_OLDER_LOCAL
+            } else if (alreadyMergedRemote) {
+                MergeDecision.KEEP_LOCAL
+            } else {
+                MergeDecision.MERGE_MISSING_CHUNKS
+            }
+        }
+        return if (alreadyMergedRemote) MergeDecision.KEEP_LOCAL else MergeDecision.MERGE_MISSING_CHUNKS
     }
 }

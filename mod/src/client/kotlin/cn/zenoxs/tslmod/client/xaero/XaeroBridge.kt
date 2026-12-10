@@ -40,6 +40,7 @@ internal object XaeroBridge {
         val newRegionDetection: Constructor<*>,
         val getLoadState: Method, val isBeingWritten: Method, val setShouldCache: Method,
         val cleanAndCacheRequestsBlocked: Method, val clearRegion: Method,
+        val getParent: Method?, val setShouldCheckForUpdatesRecursive: Method?,
     )
 
     private val api: Api? by lazy {
@@ -58,6 +59,7 @@ internal object XaeroBridge {
             val regionInfo = cls("xaero.map.file.MapRegionInfo")
             val leveledRegion = cls("xaero.map.region.LeveledRegion")
             val region = cls("xaero.map.region.MapRegion")
+            val branchRegion = runCatching { cls("xaero.map.region.BranchLeveledRegion") }.getOrNull()
             val s = String::class.java; val i = Int::class.javaPrimitiveType!!; val b = Boolean::class.javaPrimitiveType!!
             Api(
                 session.getMethod("getCurrentSession"), session.getMethod("isUsable"), session.getMethod("getMapProcessor"),
@@ -75,6 +77,8 @@ internal object XaeroBridge {
                 detection.getConstructor(s, s, s, i, i, File::class.java, i, b),
                 region.getMethod("getLoadState"), region.getMethod("isBeingWritten"), region.getMethod("setShouldCache", b, s),
                 region.getMethod("cleanAndCacheRequestsBlocked"), region.getMethod("clearRegion", processor),
+                runCatching { leveledRegion.getMethod("getParent") }.getOrNull(),
+                branchRegion?.let { runCatching { it.getMethod("setShouldCheckForUpdatesRecursive", b) }.getOrNull() },
             )
         } catch (t: Throwable) {
             disable("当前 Xaero 世界地图版本的接口与预期不符，小地图同步已停用", t)
@@ -142,6 +146,7 @@ internal object XaeroBridge {
                 val state = synchronized(region) { (a.getLoadState(region) as? Byte)?.toInt() }
                 if (state == 2) {
                     // 玩家脚下/近景区域已载入内存：先阻止回写半空旧数据，安全释放纹理并移出管理器，再登记新文件让下帧完整重载。
+                    val parent = a.getParent?.invoke(region)
                     synchronized(region) {
                         a.setShouldCache(region, false, REASON)
                         a.clearRegion(region, processor)
@@ -150,6 +155,7 @@ internal object XaeroBridge {
                     val mapDim = a.getCurrentDimension(a.getMapWorld(processor) ?: return@guarded) ?: return@guarded
                     val layer = a.getLayer(a.getLayeredMapRegions(mapDim) ?: return@guarded, SURFACE) ?: return@guarded
                     a.addRegionDetection(layer, detection)
+                    if (parent != null) a.setShouldCheckForUpdatesRecursive?.invoke(parent, true)
                 } else {
                     synchronized(region) { a.setShouldCache(region, true, REASON) }
                     if (state == 4) a.requestLoad(saveLoad, region, REASON, false)

@@ -32,6 +32,8 @@ class PreparedRegion(
     val remote: RemoteRegion,
     /** 下载前看到的本地状态；null 表示当时缺失，提交时只做“不覆盖”发布。 */
     val expectedLocal: LocalRegion?,
+    /** 落盘后设置的文件修改时间：整文件同步用服务端时间，区块级合并保留本地与服务端较大者。 */
+    val commitMtimeMs: Long = remote.mtimeMs,
 )
 
 fun interface XaeroSyncHost {
@@ -184,7 +186,16 @@ class XaeroSyncEngine(
         val remote = index.regions[pos] ?: return null
         if (XaeroRegionFiles.targetBlocked(context.folder, pos)) return null
         val local = XaeroRegionFiles.localState(context.folder, pos)
-        if (!decide(session, context, pos, remote, local).download) return null
+        val decision = decide(session, context, pos, remote, local)
+        if (!decision.download) return null
+        val localPath = context.folder.resolve(XaeroRegionFiles.fileName(pos))
+        if (decision.mergeMissing) {
+            val existingChunks = XaeroRegionMerger.countChunks(localPath) ?: return null
+            if (existingChunks >= XaeroRegionMerger.MAX_CHUNKS) {
+                if (local != null) recordMerged(session, context, pos, remote.t, local)
+                return null
+            }
+        }
         if (stale(context)) return null
         val result = fetcher.get(XaeroSyncCodec.regionUrl(context.baseUrl, context.dim, pos), XaeroRegionFiles.MAX_ZIP_BYTES)
         if (stale(context)) return null
@@ -196,10 +207,29 @@ class XaeroSyncEngine(
                     session.backoff.failure(regionKey, clock())
                     return null
                 }
+                val payloadBytes: ByteArray
+                val commitMtimeMs: Long
+                if (decision.mergeMissing) {
+                    when (val merged = XaeroRegionMerger.mergeMissingChunks(localPath, result.bytes)) {
+                        is XaeroRegionMerger.MergeOutcome.Merged -> {
+                            payloadBytes = merged.zipBytes
+                            commitMtimeMs = maxOf(local?.mtimeMs ?: 0L, remote.mtimeMs)
+                        }
+                        XaeroRegionMerger.MergeOutcome.AlreadyComplete -> {
+                            if (local != null) recordMerged(session, context, pos, remote.t, local)
+                            session.backoff.success(regionKey)
+                            return null
+                        }
+                        XaeroRegionMerger.MergeOutcome.Unsupported -> return null
+                    }
+                } else {
+                    payloadBytes = result.bytes
+                    commitMtimeMs = remote.mtimeMs
+                }
                 val tempPath = context.folder.resolve(XaeroRegionFiles.tempName(pos))
                 if (!tempOwners.add(tempPath)) return null // 旧代际任务仍持有该临时文件，下一轮再试。
                 val temp = try {
-                    XaeroRegionFiles.writeTemp(context.folder, pos, result.bytes)
+                    XaeroRegionFiles.writeTemp(context.folder, pos, payloadBytes)
                 } catch (e: IOException) {
                     tempOwners.remove(tempPath)
                     throw e
@@ -210,7 +240,7 @@ class XaeroSyncEngine(
                     return null
                 }
                 session.backoff.success(regionKey)
-                PreparedRegion(context, pos, temp, remote, local)
+                PreparedRegion(context, pos, temp, remote, local, commitMtimeMs)
             }
             FetchResult.NotFound -> {
                 session.buckets.invalidate(XaeroBucketCache.Key(context.dim, bucket))
@@ -285,9 +315,9 @@ class XaeroSyncEngine(
             val local = XaeroRegionFiles.localState(context.folder, prepared.pos)
             if (local != prepared.expectedLocal || !decide(session, context, prepared.pos, prepared.remote, local).download) return false
             val written = if (local == null) {
-                XaeroRegionFiles.publishNew(prepared.temp, context.folder, prepared.pos, prepared.remote.mtimeMs) ?: return false
+                XaeroRegionFiles.publishNew(prepared.temp, context.folder, prepared.pos, prepared.commitMtimeMs) ?: return false
             } else {
-                XaeroRegionFiles.commit(prepared.temp, context.folder, prepared.pos, prepared.remote.mtimeMs)
+                XaeroRegionFiles.commit(prepared.temp, context.folder, prepared.pos, prepared.commitMtimeMs)
             }
             val meta = metadataFor(session, context.folder)
             meta.put(context.serverId, context.dim, prepared.pos, SyncedRecord(prepared.remote.t, written.mtimeMs, written.size))
@@ -312,6 +342,12 @@ class XaeroSyncEngine(
     private fun release(prepared: PreparedRegion) {
         try { Files.deleteIfExists(prepared.temp) } catch (_: IOException) {}
         tempOwners.remove(prepared.temp)
+    }
+
+    private fun recordMerged(session: SessionState, context: XaeroSyncContext, pos: RegionPos, remoteT: Long, local: LocalRegion) {
+        val meta = metadataFor(session, context.folder)
+        meta.put(context.serverId, context.dim, pos, SyncedRecord(remoteT, local.mtimeMs, local.size))
+        try { meta.save(context.folder) } catch (_: IOException) {}
     }
 
     private fun metadataFor(session: SessionState, folder: Path) = session.metadata.computeIfAbsent(folder) { XaeroSyncMetadata.load(it) }

@@ -294,4 +294,41 @@ class XaeroSyncEngineTest {
         e.plan(context(e), p, 0)
         assertTrue(Files.exists(file(p)))
     }
+
+    @Test
+    fun `merges missing chunks into newer partial local region and skips re-download afterward`() {
+        val e = engine()
+        val p = RegionPos(0, 0)
+        // 本地由 MC 26.3 Xaero 刚存了一份仅含脚下 (0,0) 区块的较新本地图（mtime 比服务端更新）
+        val localPartial = XaeroRegionMergerTest.buildXaeroZip(
+            major = 8,
+            minor = 8,
+            chunks = mapOf((0 to 0) to XaeroRegionMergerTest.Companion.SampleTile("minecraft:oak_log")),
+        )
+        Files.write(file(p), localPartial)
+        Files.setLastModifiedTime(file(p), FileTime.fromMillis(500_000L))
+
+        // 服务端提供 v7.8 完整区（含 (0,0) 与缺失的 (1,0)、(2,0)），mtime 早于本地
+        val remoteFull = XaeroRegionMergerTest.buildXaeroZip(
+            major = 7,
+            minor = 8,
+            chunks = mapOf(
+                (0 to 0) to XaeroRegionMergerTest.Companion.SampleTile("minecraft:dirt"),
+                (1 to 0) to XaeroRegionMergerTest.Companion.SampleTile("minecraft:stone"),
+                (2 to 0) to XaeroRegionMergerTest.Companion.SampleTile("minecraft:sand"),
+            ),
+        )
+        bucket(RegionPos(0, 0), mapOf(p to (100L to remoteFull)))
+
+        e.plan(context(e), p, 0)
+        assertEquals(3, XaeroRegionMerger.countChunks(file(p)), "应合并补全缺失的 2 个区块")
+        assertEquals(500_000L, Files.getLastModifiedTime(file(p)).toMillis(), "合并后应保留本地较新的 mtime")
+        assertEquals(1, requests.count { it.endsWith(".zip") })
+
+        // 即使 Xaero 随后再次改写该文件（mtime/size 变化），因 record.t >= remote.t，下一轮绝不重复下载
+        Files.setLastModifiedTime(file(p), FileTime.fromMillis(600_000L))
+        e.cancel()
+        e.plan(context(e), p, 0)
+        assertEquals(1, requests.count { it.endsWith(".zip") })
+    }
 }

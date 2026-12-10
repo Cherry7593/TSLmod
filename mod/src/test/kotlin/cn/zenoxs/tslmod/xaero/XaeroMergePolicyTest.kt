@@ -3,6 +3,7 @@ package cn.zenoxs.tslmod.xaero
 import cn.zenoxs.tslmod.xaero.MergeDecision.DOWNLOAD_MISSING
 import cn.zenoxs.tslmod.xaero.MergeDecision.KEEP_LOCAL
 import cn.zenoxs.tslmod.xaero.MergeDecision.KEEP_LOCAL_NEWER
+import cn.zenoxs.tslmod.xaero.MergeDecision.MERGE_MISSING_CHUNKS
 import cn.zenoxs.tslmod.xaero.MergeDecision.UPDATE_SYNCED
 import cn.zenoxs.tslmod.xaero.MergeDecision.UPGRADE_OLDER_LOCAL
 import cn.zenoxs.tslmod.xaero.MergeDecision.UP_TO_DATE
@@ -33,9 +34,11 @@ class XaeroMergePolicyTest {
     }
 
     @Test
-    fun `missing_only never overwrites`() {
-        assertEquals(KEEP_LOCAL, decide(LocalRegion(0, 1), mode = MISSING_ONLY))
-        assertEquals(KEEP_LOCAL, decide(LocalRegion(remoteMs - 10 * 60_000, 1), SyncedRecord(1, remoteMs - 10 * 60_000, 1), mode = MISSING_ONLY))
+    fun `missing_only only fills missing chunks when remote version not yet merged`() {
+        assertEquals(MERGE_MISSING_CHUNKS, decide(LocalRegion(0, 1), mode = MISSING_ONLY))
+        assertEquals(MERGE_MISSING_CHUNKS, decide(LocalRegion(remoteMs - 10 * 60_000, 1), SyncedRecord(1, remoteMs - 10 * 60_000, 1), mode = MISSING_ONLY))
+        assertEquals(KEEP_LOCAL, decide(LocalRegion(remoteMs + 1, 95), SyncedRecord(remote.t, remoteMs, 80), mode = MISSING_ONLY))
+        assertEquals(UP_TO_DATE, decide(LocalRegion(remoteMs, 80), SyncedRecord(remote.t, remoteMs, 80), mode = MISSING_ONLY))
     }
 
     @Test
@@ -49,22 +52,25 @@ class XaeroMergePolicyTest {
     }
 
     @Test
-    fun `player re-saved file is protected when not older than server`() {
-        val synced = SyncedRecord(t = remote.t - 100, mtimeMs = (remote.t - 100) * 1000, size = 80)
-        // Xaero 重新存盘：mtime 与大小都变了 → 视为玩家本地图
-        assertEquals(KEEP_LOCAL_NEWER, decide(LocalRegion(remoteMs + 1, 95), synced))
-        assertEquals(KEEP_LOCAL_NEWER, decide(LocalRegion(remoteMs, 95), synced))
-        assertEquals(KEEP_LOCAL_NEWER, decide(LocalRegion(remoteMs + 1, 80)))
-        // 只有大小变化也算玩家改动
+    fun `player re-saved file merges missing chunks once per remote version then keeps local`() {
+        val olderRecord = SyncedRecord(t = remote.t - 100, mtimeMs = (remote.t - 100) * 1000, size = 80)
+        // 尚未合并过当前服务端版本：进入区块级补缺，不覆盖玩家已探索区块
+        assertEquals(MERGE_MISSING_CHUNKS, decide(LocalRegion(remoteMs + 1, 95), olderRecord))
+        assertEquals(MERGE_MISSING_CHUNKS, decide(LocalRegion(remoteMs, 95), olderRecord))
+        assertEquals(MERGE_MISSING_CHUNKS, decide(LocalRegion(remoteMs + 1, 80)))
+        // 已合并过当前服务端版本（record.t >= remote.t），即便 Xaero 又重新存盘也直接保留本地，不重复拉取
+        assertEquals(KEEP_LOCAL_NEWER, decide(LocalRegion(remoteMs + 5000, 95), SyncedRecord(remote.t, remoteMs, 80)))
         assertEquals(KEEP_LOCAL_NEWER, decide(LocalRegion(remoteMs, 81), SyncedRecord(remote.t, remoteMs, 80)))
     }
 
     @Test
     fun `older local file respects grace period and overwrite flag`() {
         val within = LocalRegion(remoteMs - XaeroMergePolicy.GRACE_MS, 10)
-        assertEquals(KEEP_LOCAL, decide(within))
+        assertEquals(MERGE_MISSING_CHUNKS, decide(within))
+        assertEquals(KEEP_LOCAL, decide(within, SyncedRecord(remote.t, remoteMs, 99)))
         val older = LocalRegion(remoteMs - XaeroMergePolicy.GRACE_MS - 1, 10)
         assertEquals(UPGRADE_OLDER_LOCAL, decide(older))
-        assertEquals(KEEP_LOCAL, decide(older, overwrite = false))
+        assertEquals(MERGE_MISSING_CHUNKS, decide(older, overwrite = false))
+        assertEquals(KEEP_LOCAL, decide(older, SyncedRecord(remote.t, remoteMs, 99), overwrite = false))
     }
 }

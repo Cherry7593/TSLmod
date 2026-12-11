@@ -3,6 +3,7 @@ package cn.zenoxs.tslmod.client.chat
 import cn.zenoxs.tslmod.client.TslModClient
 import cn.zenoxs.tslmod.chat.ChatCopyLayout
 import cn.zenoxs.tslmod.chat.ChatFadeTicks
+import cn.zenoxs.tslmod.chat.ChatHudPolicy
 import cn.zenoxs.tslmod.chat.ChatLine
 import cn.zenoxs.tslmod.client.mixin.chat.ChatComponentTabAccessor
 import net.minecraft.ChatFormatting
@@ -88,7 +89,7 @@ object ChatTabView {
             return
         }
         val lines = state.lines(id).map { Entry(it.messageId, it.componentJson, it.timestamp) }
-        val system = ChatTabs.systemLines
+        val system = if (ChatHudPolicy.includesSystemLines(id)) ChatTabs.systemLines else emptyList()
         // 稳定排序：同一时间戳时频道行在前（系统行时间戳已夹在已见频道行之后）。
         val merged = if (system.isEmpty()) lines else
             (lines + system.map { Entry(it.id, "", it.timestamp, it.payload) }).sortedBy { it.timestamp }

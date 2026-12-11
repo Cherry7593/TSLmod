@@ -105,12 +105,12 @@ object ChatTabs {
             }
         }
         ClientPlayConnectionEvents.DISCONNECT.register { handler, _ -> session.disconnect(handler) }
-        // 待定缓冲到期仍未配对到协议包：确认为系统消息，立刻以实时 tick 显示在当前分栏。
+        // 待定缓冲到期仍未配对到协议包：确认为系统消息，立刻以实时 tick 显示在支持系统透传的当前分栏。
         ClientTickEvents.END_CLIENT_TICK.register { _ ->
             val flushed = passthrough.tick(monotonicMillis())
             if (flushed.isEmpty()) return@register
             flushed.forEach { ChatTabView.arrived(it.id) }
-            if (chatOpen() || hudFollows()) ChatTabView.refresh()
+            if (ChatHudPolicy.includesSystemLines(state.selected) && (chatOpen() || hudFollows())) ChatTabView.refresh()
         }
     }
 
@@ -129,7 +129,8 @@ object ChatTabs {
     @JvmStatic
     fun onVanillaDelete(chat: ChatComponent, signature: MessageSignature) {
         if (!state.ready || !ChatTabView.isVanilla(chat)) return
-        if (passthrough.retract { it.signature() == signature } && (chatOpen() || hudFollows())) ChatTabView.refresh()
+        if (passthrough.retract { it.signature() == signature } &&
+            ChatHudPolicy.includesSystemLines(state.selected) && (chatOpen() || hudFollows())) ChatTabView.refresh()
     }
 
     /** 合上聊天框时左下角是否改画当前分栏。 */

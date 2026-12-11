@@ -2,6 +2,7 @@ package cn.zenoxs.tslmod.chat
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -36,5 +37,32 @@ class ChatHudPolicyTest {
         )
         for ((id, flags, expected) in cases) assertEquals(expected, ChatHudPolicy.showBadge(id, false, flags.first, flags.second), "$id $flags")
         assertFalse(ChatHudPolicy.showBadge("global", muted = true, showUnreadBadge = true, showPmUnreadBadge = true))
+    }
+
+    @Test fun `system passthrough stays on public channels while town and PM stay chat-only`() {
+        for (view in listOf("global", "local", "trade")) assertTrue(ChatHudPolicy.includesSystemLines(view), view)
+        for (view in listOf("all", "town", "pm", "pm:Alex", "pm:Bob")) assertFalse(ChatHudPolicy.includesSystemLines(view), view)
+    }
+
+    @Test fun `PM wheel cycling includes all-PM view and contacts in both directions`() {
+        assertNull(ChatHudPolicy.cyclePmView("pm", emptyList(), 1))
+        assertNull(ChatHudPolicy.cyclePmView("pm", listOf("Alex"), 0))
+
+        val contacts = listOf("Alex", "Bob")
+        assertEquals("pm:Alex", ChatHudPolicy.cyclePmView("pm", contacts, 1))
+        assertEquals("pm:Bob", ChatHudPolicy.cyclePmView("pm:alex", contacts, 1))
+        assertEquals("pm", ChatHudPolicy.cyclePmView("pm:Bob", contacts, 1))
+
+        assertEquals("pm:Bob", ChatHudPolicy.cyclePmView("pm", contacts, -1))
+        assertEquals("pm:Alex", ChatHudPolicy.cyclePmView("pm:Bob", contacts, -1))
+        assertEquals("pm", ChatHudPolicy.cyclePmView("pm:Alex", contacts, -1))
+
+        // 从非私聊页签悬停私聊滚轮：向下先入全部私聊，向上入末尾联系人。
+        assertEquals("pm", ChatHudPolicy.cyclePmView("global", contacts, 1))
+        assertEquals("pm:Bob", ChatHudPolicy.cyclePmView("all", contacts, -1))
+
+        // 单联系人也能在「全部私聊」与该对象之间往返切换。
+        assertEquals("pm:Alex", ChatHudPolicy.cyclePmView("pm", listOf("Alex"), 1))
+        assertEquals("pm", ChatHudPolicy.cyclePmView("pm:Alex", listOf("Alex"), 1))
     }
 }

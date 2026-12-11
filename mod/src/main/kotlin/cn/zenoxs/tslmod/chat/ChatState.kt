@@ -54,6 +54,8 @@ class ChatState {
     private var pendingState: Snapshot? = null
     private data class Entry(val line: ChatLine, val live: Boolean, var unread: Boolean)
     private val visible = mutableMapOf<String, LinkedHashMap<String, Entry>>()
+    /** 私聊按对象独立缓存（key 为小写玩家名，null 兜底无 peer 的遗留包），尾端为最近活跃对象。 */
+    private val pmBuckets = linkedMapOf<String?, LinkedHashMap<String, Entry>>()
     private val pendingHistory = mutableMapOf<String, LinkedHashMap<String, ChatLine>>()
     private val order = compareBy(ChatLine::timestamp) // Stable for rows in the same millisecond.
 
@@ -85,6 +87,7 @@ class ChatState {
         val allowed = batch.rows.keys
         if (confirmed.equals(pendingSwitch, true) || pendingSwitch?.substringBefore(':') !in allowed) pendingSwitch = null
         visible.keys.retainAll(allowed)
+        if ("pm" !in allowed) pmBuckets.clear()
         mentions.keys.removeIf { batch.rows[it]?.muted != false }
         pendingHistory.keys.removeIf { batch.rows[it]?.muted != false }
         if (hadPm && "pm" !in allowed) { peers.clear(); contacts = emptyList(); pmUnread.clear(); clearRoster() }
@@ -92,8 +95,9 @@ class ChatState {
     }
 
     private fun acceptLive(id: String, line: ChatLine, browsing: Boolean, self: String?, plainText: (ChatLine) -> String?) {
-        val buffer = visible.getOrPut(id) { linkedMapOf() }
-        val previous = buffer[line.messageId]
+        val peerKey = if (id == "pm") line.pmPeer?.lowercase() else null
+        val buffer = if (id == "pm") pmBuckets[peerKey] else visible[id]
+        val previous = buffer?.get(line.messageId)
         if (previous != null) {
             // A history row can race ahead of its live echo. Keep it through later refreshes.
             if (!previous.live) buffer[line.messageId] = previous.copy(line = line, live = true)
@@ -102,12 +106,30 @@ class ChatState {
         if (id != "pm" && (!browsing || !matches(selected, id, line)) && self != null && !self.equals(line.senderName, true) &&
             plainText(line)?.let { ChatMentions.contains(it, self) } == true) mentions.merge(id, 1, Int::plus)
         val unread = !browsing || selected == "all" || !matches(selected, id, line)
-        if (id == "pm") {
+        val target = if (id == "pm") {
             line.pmPeer?.let { remember(it, line.timestamp) }
-            if (unread) pmUnread.merge(line.pmPeer?.lowercase(), 1, Int::plus)
+            if (unread) pmUnread.merge(peerKey, 1, Int::plus)
+            touchPmBucket(peerKey)
+        } else {
+            visible.getOrPut(id) { linkedMapOf() }
         }
-        buffer[line.messageId] = Entry(line, live = true, unread = id != "pm" && unread)
-        if (buffer.size > LIMIT) buffer.remove(buffer.values.minBy { it.line.timestamp }.line.messageId)
+        target[line.messageId] = Entry(line, live = true, unread = id != "pm" && unread)
+        if (target.size > LIMIT) target.remove(target.values.minBy { it.line.timestamp }.line.messageId)
+    }
+
+    /** 刷新指定私聊对象的缓存桶至队尾（最近活跃），超出桶上限时淘汰最久不活跃的非当前查看桶。 */
+    private fun touchPmBucket(peerKey: String?): LinkedHashMap<String, Entry> {
+        val bucket = pmBuckets.remove(peerKey) ?: linkedMapOf()
+        pmBuckets[peerKey] = bucket
+        if (pmBuckets.size > PM_BUCKET_LIMIT) {
+            val activeKey = selected.takeIf { it.startsWith("pm:") }?.substringAfter(':')?.lowercase()
+            val it = pmBuckets.keys.iterator()
+            while (it.hasNext()) {
+                val key = it.next()
+                if (key != peerKey && key != activeKey) { it.remove(); break }
+            }
+        }
+        return bucket
     }
 
     private fun remember(name: String, time: Long? = null): Contact {
@@ -160,11 +182,18 @@ class ChatState {
     private fun matches(view: String, channel: String, line: ChatLine) = view == "all" || view == channel ||
         (channel == "pm" && view.startsWith("pm:") && line.pmPeer?.equals(view.substringAfter(':'), ignoreCase = true) == true)
 
-    private fun entries(id: String): Sequence<Entry> = visible.asSequence().flatMap { (key, buffer) ->
-        buffer.values.asSequence().filter { matches(id, key, it.line) }
+    private fun entries(id: String): Sequence<Entry> = when {
+        id == "all" -> visible.values.asSequence().flatMap { it.values.asSequence() } +
+            pmBuckets.values.asSequence().flatMap { it.values.asSequence() }
+        id == "pm" -> pmBuckets.values.asSequence().flatMap { it.values.asSequence() }
+        id.startsWith("pm:") -> pmBuckets[id.substringAfter(':').lowercase()]?.values?.asSequence() ?: emptySequence()
+        else -> visible[id]?.values?.asSequence() ?: emptySequence()
     }
 
-    fun lines(id: String): List<ChatLine> = entries(id).map { it.line }.sortedWith(order).toList()
+    fun lines(id: String): List<ChatLine> {
+        val sorted = entries(id).map { it.line }.sortedWith(order).toList()
+        return if (id == "pm" && sorted.size > LIMIT) sorted.subList(sorted.size - LIMIT, sorted.size) else sorted
+    }
     fun unread(id: String): Int = when {
         id == "all" -> 0
         id == "pm" -> pmUnread.values.sum()
@@ -202,13 +231,14 @@ class ChatState {
     }
 
     fun reset() {
-        awaitSnapshot(); visible.clear(); channels = emptyList()
+        awaitSnapshot(); visible.clear(); pmBuckets.clear(); channels = emptyList()
         peers.clear(); contacts = emptyList(); pmUnread.clear()
         selected = "all"; activeChannel = ""; pmTarget = null
     }
 
     private companion object {
         const val LIMIT = 100
+        const val PM_BUCKET_LIMIT = 64
         const val SNAPSHOT_BUDGET = 1 shl 20 // Aggregate metadata units; see acceptState.
         const val ROSTER_LIMIT = 4096
     }

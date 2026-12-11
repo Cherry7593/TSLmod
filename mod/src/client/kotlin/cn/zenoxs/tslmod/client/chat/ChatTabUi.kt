@@ -92,8 +92,12 @@ object ChatTabUi {
                 val f = compute(chat, font)
                 val panel = f?.let(::popupFrame)
                 if (panel != null && owner.scroll(panel, x, y, dy)) false
-                else if (dy == 0.0 || f == null || ChatTabLayout.hit(f.row, f.top, x, y) == null) true
-                else { cycle(f, if (dy > 0) -1 else 1); false }
+                else if (dy == 0.0 || f == null) true
+                else when (val hit = ChatTabLayout.hit(f.row, f.top, x, y)) {
+                    null -> true
+                    is Hit.Tab -> { scrollTab(f, hit.index, if (dy > 0) -1 else 1); false }
+                    Hit.Prev, Hit.Next -> { cycle(f, if (dy > 0) -1 else 1); false }
+                }
             }
             ScreenKeyboardEvents.allowKeyPress(screen).register { _, event ->
                 if (!available(chat)) { closePopup(); return@register true }
@@ -273,6 +277,17 @@ object ChatTabUi {
         return true
     }
 
+    private fun scrollTab(f: Frame, hitIndex: Int, delta: Int) {
+        if (f.tabs.getOrNull(hitIndex)?.id == PM) {
+            ChatHudPolicy.cyclePmView(f.viewing, ChatTabs.state.contacts, delta)?.let { target ->
+                closePopup()
+                ChatTabs.select(target)
+                return
+            }
+        }
+        cycle(f, delta)
+    }
+
     private fun cycle(f: Frame, delta: Int) {
         val next = ChatTabLayout.cycle(f.selected, delta, f.tabs.size)
         if (next != f.selected) selectTab(f.tabs[next].id)
@@ -401,7 +416,11 @@ object ChatTabUi {
         else if (t.isChannel && t.id == f.activeId && !f.target.pm) add(Line("你的发言会进入这个频道", TEXT_SOFT))
         add(Line(if (t.isChannel && t.id != PM) "左键切换 · 右键" + (if (t.muted) "恢复" else "静音") else "左键切换", TEXT_DIM))
         if (selected && t.isChannel && !t.muted && t.id != PM) add(Line("再次点击刷新最近历史", TEXT_DIM))
-        add(Line("滚轮或 Alt + ← / → 切换页签", TEXT_DIM))
+        add(Line(
+            if (t.id == PM && ChatTabs.state.contacts.isNotEmpty()) "滚轮切换私聊对象 · Alt + ← / → 切换页签"
+            else "滚轮或 Alt + ← / → 切换页签",
+            TEXT_DIM,
+        ))
     }
 
     private fun arrowTooltip(f: Frame, hidden: IntRange): List<Line> = buildList {

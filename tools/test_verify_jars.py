@@ -86,9 +86,27 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual([m.mod_id for m in mods], ['yuiroad', 'yuimorph'])
         self.assertEqual(mods[0].jar_name('26.3'), 'yuiroad-fabric-2.0.2+mc26.3.jar')
         self.assertEqual(mods[1].jar_name('26.3'), 'yuimorph-fabric-0.5.0+26.3.jar')
-        ver, repos = parse_args(['0.2.1', '/parent', '--repo', 'yuimorph=/custom/morph'], mods)
+        ver, repos, jar_dir = parse_args(['0.2.1', '/parent', '--repo', 'yuimorph=/custom/morph'], mods)
         self.assertEqual(ver, '0.2.1')
         self.assertEqual(repos, {'yuiroad': Path('/parent/YuiRoad'), 'yuimorph': Path('/custom/morph')})
+        self.assertIsNone(jar_dir)
+
+    def test_supports_minor_universal_and_protocol_free_mods(self):
+        manifest = Path('bundled-mods-ext.tsv')
+        manifest.write_text(
+            'tobyscamera\ttobyprime/TobysCamera\t0.2.15\tdev.tobyscamera\ttobyscamera\tmc\tany\t\tminor\tnone\tbase\n'
+            'mcedia_core_runtime\ttobyprime/Mcedia\t1.3.4\ttop.tobyprime\tmcedia-core-runtime\t\tany\t\tuniversal\tnone\tbase\n',
+            encoding='utf-8',
+        )
+        mods = load_bundled_mods(manifest)
+        self.assertEqual(mods[0].jar_name('26.1.2'), 'tobyscamera-0.2.15+mc26.1.jar')
+        self.assertEqual(mods[0].jar_name('1.21.11'), 'tobyscamera-0.2.15+mc1.21.11.jar')
+        self.assertEqual(mods[0].expected_mod_version('26.1.2'), '0.2.15')
+        self.assertEqual(mods[1].jar_name('26.1.2'), 'mcedia-core-runtime-1.3.4.jar')
+        self.assertEqual(mods[1].expected_mod_version('26.1.2'), '1.3.4')
+        ver, _, jar_dir = parse_args(['0.3.0', '--jar-dir', '/staged'], mods)
+        self.assertEqual(ver, '0.3.0')
+        self.assertEqual(jar_dir, Path('/staged'))
 
     def test_offline_with_additional_upstream_dependency(self):
         with patch.dict(os.environ, PATH=''):

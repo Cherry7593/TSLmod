@@ -40,9 +40,24 @@ data class BundledMod(
     val group: String,
     val artifact: String,
     val mcPrefix: String,
+    val mcStrategy: String,
 ) {
     val repoName: String get() = repo.substringAfter('/')
-    val artifactVersion: String get() = "$version+${mcPrefix}$mc"
+    val targetMc: String
+        get() = when (mcStrategy) {
+            "universal" -> ""
+            "minor" -> {
+                val parts = mc.split('.')
+                if (parts.size >= 3 && parts[0].toIntOrNull()?.let { it >= 26 } == true) {
+                    "${parts[0]}.${parts[1]}"
+                } else {
+                    mc
+                }
+            }
+            else -> mc
+        }
+    val artifactVersion: String
+        get() = if (mcStrategy == "universal") version else "$version+${mcPrefix}$targetMc"
     val jarName: String get() = "$artifact-$artifactVersion.jar"
 }
 
@@ -51,10 +66,12 @@ val bundledMods = rootProject.file("gradle/bundled-mods.tsv").readLines()
     .map { line ->
         val cols = line.split('\t')
         require(cols.size >= 7) { "gradle/bundled-mods.tsv 格式有误：$line" }
-        BundledMod(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5])
+        val mcStrategy = cols.getOrNull(8)?.takeIf { it.isNotBlank() } ?: "exact"
+        BundledMod(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], mcStrategy)
     }
 
 val offline = gradle.startParameter.isOffline
+val sharedBundledJarDir = providers.gradleProperty("bundledJarDir").orNull?.let(rootProject::file)
 
 fun resolveUpstreamJar(mod: BundledMod): Provider<File> {
     val jarDirProp = "${mod.id}JarDir"
@@ -63,6 +80,7 @@ fun resolveUpstreamJar(mod: BundledMod): Provider<File> {
     val jarDir = providers.gradleProperty(jarDirProp).orNull?.let(rootProject::file)
     val localCandidates = listOfNotNull(
         jarDir?.resolve(mod.jarName), jarDir?.resolve(repoPath),
+        sharedBundledJarDir?.resolve(mod.jarName),
         providers.gradleProperty(repoProp).orNull?.let { rootProject.file(it).resolve(repoPath) },
         rootProject.file("../${mod.repoName}/$repoPath"), rootProject.file("../../${mod.repoName}/$repoPath"),
     )
@@ -73,7 +91,7 @@ fun resolveUpstreamJar(mod: BundledMod): Provider<File> {
         val cached = cacheFile.get().asFile
         if (cached.isFile) return@provider cached
 
-        val hint = "可用 -P$jarDirProp=<成品目录> 或 -P$repoProp=<仓库目录> 指定本地成品。"
+        val hint = "可用 -PbundledJarDir=<目录>、-P$jarDirProp=<成品目录> 或 -P$repoProp=<仓库目录> 指定本地成品。"
         if (offline) throw GradleException("离线模式下未找到 ${mod.jarName}。$hint")
         try {
             val dir = Files.createDirectories(cached.parentFile.toPath())

@@ -221,8 +221,8 @@ object XaeroSyncClient {
             }
             if (!XaeroBridge.canWrite(current.target, current.dimension, prepared.pos)) {
                 engine.discard(prepared)
-                // 玩家脚下区域瞬间正被 MapWriter 写入时，短暂退避后自动重试几次，避免这一圈被永久跳过。
-                if (retryBlockedCount < 5) {
+                // 区域瞬间正被 Xaero 存盘/加载/刷缓存时，短暂退避后自动重试，同一轮多个区域并发撞忙只计 1 次。
+                if (!forcePlan && retryBlockedCount < 10) {
                     retryBlockedCount++
                     forcePlan = true
                     cooldown = 60
@@ -230,8 +230,14 @@ object XaeroSyncClient {
                 return@execute
             }
             if (engine.commit(prepared)) {
+                retryBlockedCount = 0
                 val file = current.target.folder.resolve(XaeroRegionFiles.fileName(prepared.pos))
                 XaeroBridge.afterWrite(current.target, current.dimension, prepared.pos, file)
+            } else if (!forcePlan && retryBlockedCount < 10) {
+                // 下载期间本地文件刚被 Xaero 自动存盘改动：短暂退避后重走区块级合并补齐。
+                retryBlockedCount++
+                forcePlan = true
+                cooldown = 60
             }
         }
     }

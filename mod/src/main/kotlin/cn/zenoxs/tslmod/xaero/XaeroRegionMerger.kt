@@ -166,15 +166,16 @@ object XaeroRegionMerger {
         return try {
             ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
                 var entries = 0
-                while (true) {
-                    val entry = zis.nextEntry ?: return null
-                    if (++entries > XaeroRegionFiles.MAX_ENTRIES) return null
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (++entries > XaeroRegionFiles.MAX_ENTRIES) return@use null
                     if (!entry.isDirectory && entry.name == XaeroRegionFiles.REGION_ENTRY) {
-                        return readBounded(zis)
+                        return@use readBounded(zis)
                     }
+                    entry = zis.nextEntry
                 }
+                null
             }
-            null
         } catch (_: ZipException) {
             null
         } catch (_: IOException) {
@@ -258,16 +259,7 @@ object XaeroRegionMerger {
     ): PixelData? {
         if ((params and BIT_LEGACY_BYTE_HEIGHT) != 0) return null
         val block = if ((params and BIT_NON_GRASS) != 0) {
-            if ((params and BIT_NEW_BLOCK) != 0) {
-                if (blockPalette.size >= MAX_PALETTE_SIZE) return null
-                val nbt = NbtCodec.readNamedCompound(input) ?: return null
-                blockPalette.add(nbt)
-                nbt
-            } else {
-                val idx = input.readInt()
-                if (idx !in blockPalette.indices) return null
-                blockPalette[idx]
-            }
+            readBlockRef(input, (params and BIT_NEW_BLOCK) != 0, blockPalette) ?: return null
         } else {
             null
         }
@@ -277,16 +269,7 @@ object XaeroRegionMerger {
             if (count == 0) emptyList() else List(count) {
                 val op = input.readInt()
                 val oBlock = if ((op and OVERLAY_NON_WATER) != 0) {
-                    if ((op and OVERLAY_NEW_BLOCK) != 0) {
-                        if (blockPalette.size >= MAX_PALETTE_SIZE) return null
-                        val nbt = NbtCodec.readNamedCompound(input) ?: return null
-                        blockPalette.add(nbt)
-                        nbt
-                    } else {
-                        val idx = input.readInt()
-                        if (idx !in blockPalette.indices) return null
-                        blockPalette[idx]
-                    }
+                    readBlockRef(input, (op and OVERLAY_NEW_BLOCK) != 0, blockPalette) ?: return null
                 } else {
                     null
                 }
@@ -356,14 +339,7 @@ object XaeroRegionMerger {
         if (newBiome) params = params or BIT_NEW_BIOME
         out.writeInt(params)
 
-        if (pixel.block != null) {
-            if (newBlock) {
-                blocks[pixel.block] = blocks.size
-                NbtCodec.writeNamedCompound(out, pixel.block)
-            } else {
-                out.writeInt(blocks.getValue(pixel.block))
-            }
-        }
+        if (pixel.block != null) writeBlockRef(out, pixel.block, newBlock, blocks)
         if (pixel.topHeight != null) out.writeByte(pixel.topHeight)
         if (pixel.overlays.isNotEmpty()) {
             out.writeByte(pixel.overlays.size)
@@ -372,14 +348,7 @@ object XaeroRegionMerger {
                 var op = overlay.params
                 if (newOverlay) op = op or OVERLAY_NEW_BLOCK
                 out.writeInt(op)
-                if (overlay.block != null) {
-                    if (newOverlay) {
-                        blocks[overlay.block] = blocks.size
-                        NbtCodec.writeNamedCompound(out, overlay.block)
-                    } else {
-                        out.writeInt(blocks.getValue(overlay.block))
-                    }
-                }
+                if (overlay.block != null) writeBlockRef(out, overlay.block, newOverlay, blocks)
             }
         }
         if (pixel.biome != null) {
@@ -389,6 +358,26 @@ object XaeroRegionMerger {
             } else {
                 out.writeInt(biomes.getValue(pixel.biome))
             }
+        }
+    }
+
+    private fun readBlockRef(input: DataInputStream, isNew: Boolean, palette: MutableList<NbtCompound>): NbtCompound? {
+        if (isNew) {
+            if (palette.size >= MAX_PALETTE_SIZE) return null
+            val nbt = NbtCodec.readNamedCompound(input) ?: return null
+            palette.add(nbt)
+            return nbt
+        }
+        val idx = input.readInt()
+        return palette.getOrNull(idx)
+    }
+
+    private fun writeBlockRef(out: DataOutputStream, block: NbtCompound, isNew: Boolean, blocks: MutableMap<NbtCompound, Int>) {
+        if (isNew) {
+            blocks[block] = blocks.size
+            NbtCodec.writeNamedCompound(out, block)
+        } else {
+            out.writeInt(blocks.getValue(block))
         }
     }
 

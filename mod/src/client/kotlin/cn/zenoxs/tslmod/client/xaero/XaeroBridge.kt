@@ -34,11 +34,13 @@ internal object XaeroBridge {
         val getMapSaveLoad: Method, val getMapWorld: Method, val getLeafMapRegion: Method, val getGlobalVersion: Method,
         val removeMapRegion: Method,
         val getMainFolder: Method, val getMWSubFolder: Method, val beingSaved: Method,
-        val isRegionDetectionComplete: Method, val getCacheFile: Method, val requestLoad: Method,
+        val isRegionDetectionComplete: Method, val getCacheFile: Method,
+        val toCacheContains: Method, val removeToLoad: Method, val removeToCache: Method,
         val getCurrentDimension: Method, val getCurrentDimensionId: Method,
         val isUsingWorldSave: Method, val getLayeredMapRegions: Method, val getLayer: Method, val addRegionDetection: Method,
         val newRegionDetection: Constructor<*>,
-        val getLoadState: Method, val isBeingWritten: Method, val setShouldCache: Method,
+        val getLoadState: Method, val isBeingWritten: Method,
+        val setShouldCache: Method, val reloadHasBeenRequested: Method, val recacheHasBeenRequested: Method,
         val cleanAndCacheRequestsBlocked: Method, val clearRegion: Method,
         val getParent: Method?, val setShouldCheckForUpdatesRecursive: Method?,
     )
@@ -70,12 +72,17 @@ internal object XaeroBridge {
                 processor.getMethod("removeMapRegion", leveledRegion),
                 saveLoad.getMethod("getMainFolder", s, s), saveLoad.getMethod("getMWSubFolder", s, s, s),
                 saveLoad.getMethod("beingSaved", dimension, i, i), saveLoad.getMethod("isRegionDetectionComplete"),
-                saveLoad.getMethod("getCacheFile", regionInfo, i, b, b), saveLoad.getMethod("requestLoad", region, s, b),
+                saveLoad.getMethod("getCacheFile", regionInfo, i, b, b),
+                saveLoad.getMethod("toCacheContains", leveledRegion),
+                saveLoad.getMethod("removeToLoad", region),
+                saveLoad.getMethod("removeToCache", leveledRegion),
                 mapWorld.getMethod("getCurrentDimension"), mapWorld.getMethod("getCurrentDimensionId"),
                 dimension.getMethod("isUsingWorldSave"), dimension.getMethod("getLayeredMapRegions"),
                 layered.getMethod("getLayer", i), layer.getMethod("addRegionDetection", detection),
                 detection.getConstructor(s, s, s, i, i, File::class.java, i, b),
-                region.getMethod("getLoadState"), region.getMethod("isBeingWritten"), region.getMethod("setShouldCache", b, s),
+                region.getMethod("getLoadState"), region.getMethod("isBeingWritten"),
+                region.getMethod("setShouldCache", b, s),
+                region.getMethod("reloadHasBeenRequested"), region.getMethod("recacheHasBeenRequested"),
                 region.getMethod("cleanAndCacheRequestsBlocked"), region.getMethod("clearRegion", processor),
                 runCatching { leveledRegion.getMethod("getParent") }.getOrNull(),
                 branchRegion?.let { runCatching { it.getMethod("setShouldCheckForUpdatesRecursive", b) }.getOrNull() },
@@ -105,7 +112,12 @@ internal object XaeroBridge {
         Target(folder, worldId, dimId, mwId)
     }
 
-    /** 目标区域现在能否安全覆盖：Xaero 没有在存盘、写入或锁缓存（已加载的 state=2 允许写入并安全卸载重载，确保玩家脚下这一圈也能补全）。 */
+    /**
+     * 目标区域现在能否安全覆盖：Xaero 当前没有在存盘、加载、刷新或排入缓存队列。
+     * 注意：在 Xaero 中 `beingWritten` 表示“内存里已有实时区块待存盘”，玩家站立及视野范围内的区域
+     * 在 `loadState == 2` 时会长期保持 `beingWritten == true`，因此 `state == 2` 允许写盘并在
+     * [afterWrite] 安全卸载重载（下一帧 MapWriter 会自动把实时区块叠绘回来）。
+     */
     fun canWrite(target: Target, dimension: Any, pos: RegionPos): Boolean = guarded {
         val a = api ?: return@guarded false
         if (target(dimension) != target) return@guarded false
@@ -114,20 +126,27 @@ internal object XaeroBridge {
         val saveLoad = a.getMapSaveLoad(processor) ?: return@guarded false
         if (a.beingSaved(saveLoad, mapDim, pos.x, pos.z) != false) return@guarded false
         val region = a.getLeafMapRegion(processor, SURFACE, pos.x, pos.z, false) ?: return@guarded true
+        if (a.toCacheContains(saveLoad, region) != false) return@guarded false
         synchronized(region) {
             val state = (a.getLoadState(region) as? Byte)?.toInt() ?: return@guarded false
-            a.isBeingWritten(region) == false &&
-                a.cleanAndCacheRequestsBlocked(region) == false &&
-                (state == 0 || state == 2 || state == 4)
+            if (a.cleanAndCacheRequestsBlocked(region) != false) return@guarded false
+            if (a.reloadHasBeenRequested(region) != false) return@guarded false
+            if (a.recacheHasBeenRequested(region) != false) return@guarded false
+            when (state) {
+                2 -> true
+                0, 4 -> a.isBeingWritten(region) == false
+                else -> false
+            }
         }
     } ?: false
 
-    /** 写盘后通知 Xaero：作废旧缓存；未载入登记探测、已载入（含玩家脚下 state=2）安全卸载后重新从新文件载入。 */
+    /** 写盘后通知 Xaero：作废旧缓存；未载入直接登记探测、已建对象（含玩家脚下 state=2 且 beingWritten=true）安全卸载并登记新文件触发完整重载。 */
     fun afterWrite(target: Target, dimension: Any, pos: RegionPos, file: Path) {
         guarded {
             val a = api ?: return@guarded
             if (target(dimension) != target) return@guarded
             val processor = processor(a) ?: return@guarded
+            val mapDim = a.getCurrentDimension(a.getMapWorld(processor) ?: return@guarded) ?: return@guarded
             val saveLoad = a.getMapSaveLoad(processor) ?: return@guarded
             val region = a.getLeafMapRegion(processor, SURFACE, pos.x, pos.z, false)
             val detection = a.newRegionDetection.newInstance(
@@ -138,27 +157,31 @@ internal object XaeroBridge {
                 Files.deleteIfExists(cache)
                 Files.deleteIfExists(cache.resolveSibling("${cache.fileName}.outdated"))
             }
+            val layer = a.getLayer(a.getLayeredMapRegions(mapDim) ?: return@guarded, SURFACE) ?: return@guarded
             if (region == null) {
-                val mapDim = a.getCurrentDimension(a.getMapWorld(processor) ?: return@guarded) ?: return@guarded
-                val layer = a.getLayer(a.getLayeredMapRegions(mapDim) ?: return@guarded, SURFACE) ?: return@guarded
                 a.addRegionDetection(layer, detection)
             } else {
-                val state = synchronized(region) { (a.getLoadState(region) as? Byte)?.toInt() }
-                if (state == 2) {
-                    // 玩家脚下/近景区域已载入内存：先阻止回写半空旧数据，安全释放纹理并移出管理器，再登记新文件让下帧完整重载。
-                    val parent = a.getParent?.invoke(region)
-                    synchronized(region) {
+                // 先清缓存队列、在 synchronized(region) 内 clearRegion（将 loadState 置为 4）；
+                // 保持 beingWritten 原值不动，既能让 MapSaveLoad.updateSave/toSave 因 loadState!=2 自动跳过存盘，
+                // 又避免极小概率并发进入 toSave 时触发 “state==2 && !beingWritten” 断言；随后移出旧对象并登记新探测，
+                // 确保 hasHadTerrain=true 与新 .zip 立即被 Xaero 载入，并标记上级缩略层级刷新。
+                val parent = a.getParent?.invoke(region)
+                a.removeToCache(saveLoad, region)
+                val unloaded = synchronized(region) {
+                    val state = (a.getLoadState(region) as? Byte)?.toInt()
+                    if (state == 0 || state == 2 || state == 4) {
                         a.setShouldCache(region, false, REASON)
                         a.clearRegion(region, processor)
+                        true
+                    } else {
+                        false
                     }
+                }
+                if (unloaded) {
+                    a.removeToLoad(saveLoad, region)
                     a.removeMapRegion(processor, region)
-                    val mapDim = a.getCurrentDimension(a.getMapWorld(processor) ?: return@guarded) ?: return@guarded
-                    val layer = a.getLayer(a.getLayeredMapRegions(mapDim) ?: return@guarded, SURFACE) ?: return@guarded
                     a.addRegionDetection(layer, detection)
                     if (parent != null) a.setShouldCheckForUpdatesRecursive?.invoke(parent, true)
-                } else {
-                    synchronized(region) { a.setShouldCache(region, true, REASON) }
-                    if (state == 4) a.requestLoad(saveLoad, region, REASON, false)
                 }
             }
         }

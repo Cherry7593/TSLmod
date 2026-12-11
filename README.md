@@ -1,3 +1,5 @@
+<p><img src="docs/icon.svg" alt="TSLmod" width="64" height="64" /></p>
+
 # TSLmod
 
 TSL 服务器官方 Fabric 客户端主模组，采用分模块架构，按服务端协议按需启用各功能，不干扰原版单人或其他服务器。`0.2.2` 内置对应 Minecraft 版本的 **YuiRoad 2.0.2** 与 **YuiMorph 0.5.0**（无需另装 YuiRoad、YuiMorph 或它们的 `protocol` 包），并在服务端宣告对应协议后启用聊天页签与信标核心工作台。

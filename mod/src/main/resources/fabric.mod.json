@@ -4,6 +4,7 @@
   "version": "${version}",
   "name": "TSLmod",
   "description": "TSL 服务器官方客户端主模组（内置 YuiRoad、YuiMorph、聊天页签及各功能扩展）",
+  "icon": "assets/tslmod/icon.png",
   "authors": ["Chryui"],
   "environment": "client",
   "entrypoints": {

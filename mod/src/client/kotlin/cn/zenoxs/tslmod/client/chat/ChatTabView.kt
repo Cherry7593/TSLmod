@@ -209,7 +209,10 @@ object ChatTabView {
         return GuiMessage(ticks, content, null, GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.systemSinglePlayer())
         //?} else {
         /*if (system != null) return GuiMessage(ticks, content, null, system.tag())
-        val tag = if (Minecraft.getInstance().isSingleplayer) GuiMessageTag.systemSinglePlayer() else GuiMessageTag.system()
+        // 第三方 Mod（如隐藏系统消息竖线）可能把 GuiMessageTag.system() Mixin 为返回 null，
+        // 显式标为可空以阻止 Kotlin 在 if 合并类型处生成 Intrinsics.checkNotNull。
+        val tag: GuiMessageTag? =
+            if (Minecraft.getInstance().isSingleplayer) GuiMessageTag.systemSinglePlayer() else GuiMessageTag.system()
         return GuiMessage(ticks, content, null, tag)
         *///?}
     }

@@ -144,6 +144,24 @@ class ChatStateTest {
         s.select("pm"); assertEquals(0, s.unread("pm:Alex")); assertEquals(0, s.unread("pm"))
     }
 
+    @Test fun `each PM contact keeps an independent history buffer while total buckets stay bounded`() {
+        snapshot("pm")
+        live("pm", 1, "Bob"); live("pm", 2, "Bob")
+        // Alex 刷屏超过 100 条，不得把 Bob 的私聊记录挤掉；汇总视图仍截断到最近 100 条。
+        repeat(120) { live("pm", 10 + it, "Alex") }
+        assertEquals(listOf("m1", "m2"), ids("pm:bob"))
+        assertEquals(100, s.lines("pm:Alex").size)
+        assertEquals("m129", ids("pm:Alex").last())
+        assertEquals(100, s.lines("pm").size)
+
+        // 超过桶上限时淘汰最久不活跃对象，但保留正在查看的当前私聊对象。
+        s.select("pm:Bob")
+        repeat(80) { live("pm", 500 + it, "Peer$it") }
+        assertEquals(listOf("m1", "m2"), ids("pm:Bob"))
+        assertTrue(s.lines("pm:Peer0").isEmpty())
+        assertEquals(listOf("m579"), ids("pm:Peer79"))
+    }
+
     @Test fun `stale confirmation cannot send a private draft after a throttled switch back`() {
         fun ack(name: String) = s.accept(Packet.State("pm", name, listOf(ch("pm")), true, true))
         ack("Alex"); s.select("pm:Alex"); assertNull(s.pmBlock())

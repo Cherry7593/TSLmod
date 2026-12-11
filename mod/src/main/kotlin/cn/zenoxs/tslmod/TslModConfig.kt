@@ -29,10 +29,26 @@ data class ChatConfig(
     val ctrlClickCopy: Boolean = true,
 )
 
+/** Xaero 世界地图同步（`tsl:xaero_sync`）的玩家侧设置。 */
+data class XaeroSyncConfig(
+    val enabled: Boolean = true,
+    /** 0 表示跟随服务端默认（当前默认 2 = 5x5 区域），1..6 可由玩家自定义。 */
+    val radius: Int = 0,
+    /** `smart` | `missing_only`。 */
+    val mergeMode: String = "smart",
+    val overwriteOlderLocal: Boolean = true,
+) {
+    companion object {
+        const val MAX_RADIUS = 6
+        val MERGE_MODES = setOf("smart", "missing_only")
+    }
+}
+
 /** Shared configuration grouped by module; loading an existing file never rewrites it. */
 data class TslModConfig(
     val schemaVersion: Int = 1,
     val chat: ChatConfig = ChatConfig(),
+    val xaero: XaeroSyncConfig = XaeroSyncConfig(),
 ) {
     fun save(file: Path) {
         // Re-read at save time so unknown keys at top level or inside module sections survive.
@@ -51,6 +67,9 @@ data class TslModConfig(
         gson.toJsonTree(chat).asJsonObject.entrySet().forEach { (key, value) -> chatObj.add(key, value) }
         obj.add("chat", chatObj)
         LEGACY_CHAT_KEYS.forEach(obj::remove)
+        val xaeroObj = (obj["xaero"] as? JsonObject) ?: JsonObject()
+        gson.toJsonTree(xaero).asJsonObject.entrySet().forEach { (key, value) -> xaeroObj.add(key, value) }
+        obj.add("xaero", xaeroObj)
 
         val parent = file.toAbsolutePath().parent
         Files.createDirectories(parent)
@@ -118,6 +137,7 @@ data class TslModConfig(
 
             val chatDefaults = defaults.chat
             return TslModConfig(
+                xaero = readXaero(obj["xaero"] as? JsonObject, defaults.xaero),
                 schemaVersion = version,
                 chat = ChatConfig(
                     tabsEnabled = chatFlag("tabsEnabled", "chatTabsEnabled", chatDefaults.tabsEnabled),
@@ -130,6 +150,19 @@ data class TslModConfig(
                     ctrlClickCopy = chatFlag("ctrlClickCopy", "ctrlClickCopy", chatDefaults.ctrlClickCopy),
                 ),
             )
+        }
+
+        /** 每个字段独立回退默认值：缺失、类型错误或越界都不影响其他字段。 */
+        private fun readXaero(obj: JsonObject?, defaults: XaeroSyncConfig): XaeroSyncConfig {
+            if (obj == null) return defaults
+            fun prim(key: String) = obj[key] as? JsonPrimitive
+            val enabled = prim("enabled")?.takeIf { it.isBoolean }?.asBoolean ?: defaults.enabled
+            val radius = prim("radius")?.takeIf { it.isNumber }?.asString?.toIntOrNull()
+                ?.takeIf { it in 0..XaeroSyncConfig.MAX_RADIUS } ?: defaults.radius
+            val mode = prim("mergeMode")?.takeIf { it.isString }?.asString
+                ?.takeIf { it in XaeroSyncConfig.MERGE_MODES } ?: defaults.mergeMode
+            val overwrite = prim("overwriteOlderLocal")?.takeIf { it.isBoolean }?.asBoolean ?: defaults.overwriteOlderLocal
+            return XaeroSyncConfig(enabled, radius, mode, overwrite)
         }
     }
 }

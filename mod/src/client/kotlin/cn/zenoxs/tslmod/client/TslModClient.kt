@@ -3,6 +3,7 @@ package cn.zenoxs.tslmod.client
 import cn.zenoxs.tslmod.TslModConfig
 import cn.zenoxs.tslmod.client.beacon.BeaconModule
 import cn.zenoxs.tslmod.client.chat.ChatModule
+import cn.zenoxs.tslmod.client.xaero.XaeroSyncModule
 import java.io.IOException
 import java.nio.file.Path
 import net.fabricmc.api.ClientModInitializer
@@ -14,6 +15,7 @@ object TslModClient : ClientModInitializer {
     private val modules: List<TslClientModule> = listOf(
         ChatModule,
         BeaconModule,
+        XaeroSyncModule,
     )
 
     var config = TslModConfig()

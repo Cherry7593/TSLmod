@@ -134,18 +134,22 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
         }
         l.hint.forEachIndexed { i, line -> g.text(line, l.text.x, l.hintY + i * LINE, MUTED) }
 
-        val idle = if (publishing) Style.DISABLED else Style.NORMAL
-        var bx = l.text.x
-        bx += button(g, bx, l.buttonsY, tr(CommunityText.ADD_IMAGE), mx, my, idle) {
-            CommunityFilePicker.pick(tr(CommunityText.ADD_IMAGE), screenshotDir) { addImages(it) }
-        } + 4
-        button(g, bx, l.buttonsY, tr(CommunityText.RECENT_SCREENSHOTS), mx, my, idle) { openShots() }
         val publishLabel = tr(if (publishing) CommunityText.PUBLISHING else CommunityText.PUBLISH)
         val cancel = tr(CommunityText.CANCEL)
-        val pw = max(buttonWidth(publishLabel), buttonWidth(tr(CommunityText.PUBLISHING)))
+        val pw = max(buttonWidth(tr(CommunityText.PUBLISH)), buttonWidth(tr(CommunityText.PUBLISHING)))
         val px = l.text.right - pw
+        val cx = px - 4 - buttonWidth(cancel)
         button(g, px, l.buttonsY, publishLabel, mx, my, if (publishing) Style.DISABLED else Style.PRIMARY, pw) { publish() }
-        button(g, px - 4 - buttonWidth(cancel), l.buttonsY, cancel, mx, my) { back() }
+        button(g, cx, l.buttonsY, cancel, mx, my) { back() }
+        // 左侧两个按钮在窄窗口下按剩余宽度收窄（文字省略），不与右侧按钮重叠
+        val idle = if (publishing) Style.DISABLED else Style.NORMAL
+        val addLabel = tr(CommunityText.ADD_IMAGE)
+        val shotsLabel = tr(CommunityText.RECENT_SCREENSHOTS)
+        val room = (cx - 8 - l.text.x - 4) / 2
+        val bx = l.text.x + button(g, l.text.x, l.buttonsY, addLabel, mx, my, idle, min(buttonWidth(addLabel), room)) {
+            CommunityFilePicker.pick(addLabel, screenshotDir) { addImages(it) }
+        } + 4
+        button(g, bx, l.buttonsY, shotsLabel, mx, my, idle, min(buttonWidth(shotsLabel), room)) { openShots() }
     }
 
     private fun drawThumb(g: CommunityGfx, image: PickedImage, x: Int, y: Int, cell: Int, mx: Int, my: Int) {

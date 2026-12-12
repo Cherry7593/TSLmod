@@ -39,7 +39,7 @@ interface CommunityLog {
  * - 带 Bearer 的请求收到 401 时回调 [onUnauthorized]（附上这次用的令牌，调用方据此只清掉同一个令牌）。
  * - 发评论 / 发帖带 requestId，网络失败（超时、连接中断）时用完全相同的请求体自动重发一次。
  * - 返回的 future 被取消时会中止底层 HTTP 交换。
- * - 不跟随重定向，避免令牌被带到别处；响应体有大小上限。
+ * - 不跟随重定向，避免令牌被带到别处；响应体有大小上限；固定 HTTP/1.1。
  */
 class CommunityApi(
     baseUrl: String,
@@ -59,7 +59,9 @@ class CommunityApi(
 
     val baseUrl = baseUrl.trimEnd('/')
     private val api = this.baseUrl + PREFIX
+    // 固定 HTTP/1.1：明文 http（本地预览）下 JDK 默认会发 h2c 升级请求，Node 服务端直接断开连接
     private val http: HttpClient = HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(timeouts.connect)
         .followRedirects(HttpClient.Redirect.NEVER)
         .executor(executor)

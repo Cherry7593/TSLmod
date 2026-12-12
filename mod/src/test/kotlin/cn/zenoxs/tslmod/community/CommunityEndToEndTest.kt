@@ -215,6 +215,12 @@ class CommunityEndToEndTest {
         assertTrue((api.feed(FeedChannel.ALL, null).get(10, TimeUnit.SECONDS) as ApiResult.Failure).unauthorized)
         assertEquals(1, requests.size)
 
+        // 令牌已失效时退出：服务端 401，本地照样清掉，且不算「登录已失效」
+        routes["POST /api/mod/v1/auth/logout"] = { json(401, """{"success":false,"error":{"code":"unauthorized","message":"x"}}""") }
+        session.signIn(Secret(token), Author("1", "a", null, null))
+        session.logout(api).get(10, TimeUnit.SECONDS)
+        assertNull(session.token); assertFalse(session.expired)
+
         routes["POST /api/mod/v1/auth/logout"] = { json(500, "oops") }
         session.signIn(Secret(token), Author("1", "a", null, null))
         session.logout(api).get(10, TimeUnit.SECONDS)

@@ -46,8 +46,9 @@ class CommunitySession(
 
     /** 退出登录：先调 `/auth/logout`，无论成败都删掉本地令牌。 */
     fun logout(api: CommunityApi): CompletableFuture<Unit> {
-        if (token == null) { clearLocal(); return CompletableFuture.completedFuture(Unit) }
-        return api.logout().handle { _, _ -> clearLocal() }
+        if (token == null) { clearLocal(); expired = false; return CompletableFuture.completedFuture(Unit) }
+        // 令牌本来就失效时 logout 会 401：这是主动退出，不提示「登录已失效」
+        return api.logout().handle { _, _ -> clearLocal(); expired = false }
     }
 
     fun clearLocal() {

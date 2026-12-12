@@ -39,11 +39,15 @@ object CommunityTextLayout {
         return w
     }
 
-    /** 去掉 `\r`、制表符换空格、其余控制字符删除（只保留换行）。 */
+    /**
+     * 去掉 `\r`、制表符换空格、其余控制字符删除（只保留换行）；`§` 换成 `&`，
+     * 避免玩家正文被 MC 字体当成格式代码染色，也让逐字量宽与实际绘制一致。
+     */
     fun clean(text: String): String = buildString(text.length) {
         for (ch in text) when {
             ch == '\n' -> append('\n')
             ch == '\t' -> append(' ')
+            ch == '\u00a7' -> append('&')
             ch == '\r' || Character.isISOControl(ch) -> {}
             else -> append(ch)
         }

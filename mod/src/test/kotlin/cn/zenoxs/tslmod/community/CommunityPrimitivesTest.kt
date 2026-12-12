@@ -77,6 +77,7 @@ class CommunityPrimitivesTest {
         assertEquals(listOf("abcdef", "ghij"), CommunityTextLayout.wrap("abcdefghij", 36, mono))
         assertEquals(listOf("第一行", "", "第三行"), CommunityTextLayout.wrap("第一行\r\n\n第三行", 100, mono))
         assertEquals(listOf("hi 你好"), CommunityTextLayout.wrap("hi\t你好\u0007", 100, mono))
+        assertEquals(listOf("&c红字"), CommunityTextLayout.wrap("\u00a7c红字", 100, mono), "不解释 MC 格式代码")
         assertEquals(listOf("a b你", "好"), CommunityTextLayout.wrap("a b你好", 30, mono))
         assertEquals(listOf("ab", "cdef"), CommunityTextLayout.wrap("ab cdef", 30, mono))
         for (line in CommunityTextLayout.wrap("Minecraft 的日落真好看 sunset is beautiful 截图分享".repeat(5), 80, mono)) {
@@ -117,6 +118,13 @@ class CommunityPrimitivesTest {
         assertEquals("4" to 5, list.items.last())
         list.remove("1")
         assertEquals(listOf("4" to 5), list.items)
+
+        // 退出登录：清空且在途结果作废，不残留「加载中」
+        val inFlight = list.begin(reset = true)!!
+        list.clear()
+        assertFalse(list.loading); assertFalse(list.loaded); assertTrue(list.items.isEmpty())
+        list.onPage(inFlight, Page(listOf("9" to 0), null))
+        assertTrue(list.items.isEmpty())
 
         val failing = PagedList<String> { it }
         val r = failing.begin(reset = true)!!

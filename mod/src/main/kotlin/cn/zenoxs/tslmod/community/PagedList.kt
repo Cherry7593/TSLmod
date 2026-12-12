@@ -60,6 +60,13 @@ class PagedList<T>(private val idOf: (T) -> String) {
         version++
     }
 
+    /** 清空回到未加载状态（退出登录等）；在途结果作废。 */
+    fun clear() {
+        generation++
+        items = emptyList(); nextCursor = null; exhausted = false; loaded = false; loading = false; error = null; totalCount = null
+        version++
+    }
+
     /** 允许在出错后重试下一页（「加载更多」按钮）。 */
     fun clearError() {
         if (error != null) { error = null; version++ }

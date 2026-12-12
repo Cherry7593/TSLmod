@@ -4,13 +4,13 @@ import cn.zenoxs.tslmod.beacon.BeaconBoundaryGeometry
 import cn.zenoxs.tslmod.beacon.BeaconPacket
 import cn.zenoxs.tslmod.beacon.BoundaryOutline
 import cn.zenoxs.tslmod.beacon.ChunkOffset
+import cn.zenoxs.tslmod.client.TslModClient
 import com.mojang.blaze3d.platform.InputConstants
 import kotlin.math.abs
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.gizmos.Gizmos
-import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
@@ -56,8 +56,7 @@ internal object BeaconBoundaryRenderer {
     private lateinit var key: KeyMapping
 
     fun install() {
-        val category = KeyMapping.Category.register(Identifier.parse("tslmod:tsl"))
-        val mapping = KeyMapping("key.tslmod.beacon_preview", InputConstants.UNKNOWN.value, category)
+        val mapping = KeyMapping("key.tslmod.beacon_preview", InputConstants.UNKNOWN.value, TslModClient.keyCategory)
         //? if >=26.1 {
         key = KeyMappingHelper.registerKeyMapping(mapping)
         //?} else {

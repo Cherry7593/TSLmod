@@ -19,8 +19,10 @@ import net.minecraft.network.chat.Component
  * 本地只校验格式、数量与大小，原图原样上传。发布带 requestId，网络失败后再点「发布」复用同一个编号。
  */
 internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : CommunityScreen(feed) {
-    private var content = ""
-    private var images: List<PickedImage> = emptyList()
+    // 没发出去就关掉时保留草稿（本次游戏内），下次打开接着写；发成功才清空
+    private var content = draftContent
+    private var images: List<PickedImage> = draftImages
+    private var published = false
     private var publishing = false
     private var shots: List<Path>? = null
     private val submitKey = SubmitKey { RequestIds.generate("p") }
@@ -51,6 +53,8 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
         editor = MultiLineEditBox.builder()
             .setX(l.text.x).setY(l.text.y)
             .setPlaceholder(Component.translatable(CommunityText.COMPOSE_PLACEHOLDER))
+            // 原版字数角标画在输入框正下方，会和「还能写 N 字」重叠：只保留我们自己的提示
+            .setShowDecorations(false)
             .build(font, l.text.w, l.text.h, Component.translatable(CommunityText.COMPOSE_TITLE))
         editor.setCharacterLimit(CommunityImages.MAX_CONTENT_CHARS)
         editor.value = content
@@ -82,6 +86,11 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
         modal = false
     }
 
+    override fun onDispose() {
+        draftContent = if (published) "" else content
+        draftImages = if (published) emptyList() else images
+    }
+
     // ---- 发布 ------------------------------------------------------------------------------------
 
     private fun publish() {
@@ -99,6 +108,7 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
             when (result) {
                 is ApiResult.Ok -> {
                     submitKey.settle()
+                    published = true
                     back()
                     feed.onPublished()
                 }
@@ -203,5 +213,10 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
             else if (mx >= x && my >= y && mx < x + cellW && my < y + cellH) g.border(x, y, x + cellW, y + cellH, 0xA0FFFFFF.toInt())
             clickable(x, y, cellW, cellH) { addImages(listOf(path)) }
         }
+    }
+
+    private companion object {
+        var draftContent = ""
+        var draftImages: List<PickedImage> = emptyList()
     }
 }

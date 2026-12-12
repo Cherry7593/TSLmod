@@ -18,8 +18,6 @@ class PagedList<T>(private val idOf: (T) -> String) {
         private set
     var error: UiText? = null
         private set
-    var totalCount: Int? = null
-        private set
     /** 每次内容变化加一，界面据此判断是否需要重新排版。 */
     var version = 0
         private set
@@ -31,7 +29,7 @@ class PagedList<T>(private val idOf: (T) -> String) {
     fun begin(reset: Boolean): Request? {
         if (reset) {
             generation++
-            items = emptyList(); nextCursor = null; exhausted = false; loaded = false; totalCount = null
+            items = emptyList(); nextCursor = null; exhausted = false; loaded = false
         } else if (loading || exhausted || (loaded && nextCursor == null)) {
             return null
         }
@@ -47,7 +45,6 @@ class PagedList<T>(private val idOf: (T) -> String) {
         items = items + page.items.filter { seen.add(idOf(it)) }
         nextCursor = page.nextCursor
         exhausted = page.nextCursor == null
-        totalCount = page.totalCount ?: totalCount
         loading = false
         loaded = true
         version++
@@ -63,7 +60,7 @@ class PagedList<T>(private val idOf: (T) -> String) {
     /** 清空回到未加载状态（退出登录等）；在途结果作废。 */
     fun clear() {
         generation++
-        items = emptyList(); nextCursor = null; exhausted = false; loaded = false; loading = false; error = null; totalCount = null
+        items = emptyList(); nextCursor = null; exhausted = false; loaded = false; loading = false; error = null
         version++
     }
 
@@ -81,10 +78,6 @@ class PagedList<T>(private val idOf: (T) -> String) {
     fun remove(id: String) {
         val next = items.filterNot { idOf(it) == id }
         if (next.size != items.size) { items = next; version++ }
-    }
-
-    fun append(item: T) {
-        if (items.none { idOf(it) == idOf(item) }) { items = items + item; version++ }
     }
 
     data class Request(val generation: Int, val cursor: String?)

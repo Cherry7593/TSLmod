@@ -9,6 +9,7 @@ import org.lwjgl.sdl.SDLDialog
 import org.lwjgl.sdl.SDL_DialogFileCallback
 import org.lwjgl.sdl.SDL_DialogFileFilter
 import org.lwjgl.system.MemoryUtil
+import org.lwjgl.system.Pointer
 //?} else {
 /*import org.lwjgl.system.MemoryStack
 import org.lwjgl.util.tinyfd.TinyFileDialogs
@@ -58,7 +59,7 @@ internal object CommunityFilePicker {
             if (fileList != 0L) {
                 var i = 0
                 while (true) {
-                    val entry = MemoryUtil.memGetAddress(fileList + i.toLong() * org.lwjgl.system.Pointer.POINTER_SIZE)
+                    val entry = MemoryUtil.memGetAddress(fileList + i.toLong() * Pointer.POINTER_SIZE)
                     if (entry == 0L) break
                     runCatching { Path.of(MemoryUtil.memUTF8(entry)) }.getOrNull()?.let(paths::add)
                     i++

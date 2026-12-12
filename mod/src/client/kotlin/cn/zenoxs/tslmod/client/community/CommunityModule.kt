@@ -73,7 +73,9 @@ internal object CommunityClient {
         private set
     val baseUrl get() = api.baseUrl
 
-    fun init(modVersion: String) {
+    fun init(version: String) {
+        // 模组元数据版本带构建后缀（`0.2.5+mc26.3`），UA 与设备名里只留模组版本本身
+        val modVersion = version.substringBefore('+')
         val loader = FabricLoader.getInstance()
         val mcVersion = loader.getModContainer("minecraft").map { it.metadata.version.friendlyString }.orElse("unknown")
         session = CommunitySession(TokenStore(loader.configDir.resolve("tslmod").resolve("community-token")))

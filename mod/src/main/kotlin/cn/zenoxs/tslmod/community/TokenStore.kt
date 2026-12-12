@@ -1,0 +1,58 @@
+package cn.zenoxs.tslmod.community
+
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.attribute.PosixFilePermissions
+
+/**
+ * 模组令牌的本地存放：单独一个文件（默认 `config/tslmod/community-token`），只存令牌本身，不进 `tslmod.json`。
+ * POSIX 系统上文件权限为 `rw-------`；先写同目录临时文件再原子替换，写到一半崩溃也不会留下半截令牌。
+ */
+class TokenStore(val file: Path) {
+    /** 读取令牌；文件不存在、读不了或内容不像令牌时返回 null（不删除、不改写）。 */
+    fun read(): Secret? = try {
+        Files.readString(file).trim().takeIf(TOKEN::matches)?.let(::Secret)
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    @Throws(IOException::class)
+    fun write(token: Secret) {
+        require(TOKEN.matches(token.value)) { "令牌格式不正确" }
+        val dir = file.toAbsolutePath().parent
+        Files.createDirectories(dir)
+        val posix = dir.fileSystem.supportedFileAttributeViews().contains("posix")
+        val temp = if (posix) {
+            Files.createTempFile(dir, ".community-token-", ".tmp", PosixFilePermissions.asFileAttribute(OWNER_ONLY))
+        } else {
+            Files.createTempFile(dir, ".community-token-", ".tmp")
+        }
+        try {
+            Files.writeString(temp, token.value)
+            try {
+                Files.move(temp, file, ATOMIC_MOVE, REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temp, file, REPLACE_EXISTING)
+            }
+            if (posix) Files.setPosixFilePermissions(file, OWNER_ONLY)
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+    }
+
+    /** 删除本地令牌；返回删除前是否存在。 */
+    @Throws(IOException::class)
+    fun delete(): Boolean = Files.deleteIfExists(file)
+
+    companion object {
+        /** 契约 2.4：`tslmod_` 加 base64url；服务端只接受总长 ≤ 128。 */
+        val TOKEN = Regex("^tslmod_[A-Za-z0-9_-]{16,121}$")
+        private val OWNER_ONLY = PosixFilePermissions.fromString("rw-------")
+    }
+}

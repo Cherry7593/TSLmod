@@ -1,6 +1,7 @@
 package cn.zenoxs.tslmod.client.community
 
 import cn.zenoxs.tslmod.community.ApiResult
+import cn.zenoxs.tslmod.community.Author
 import cn.zenoxs.tslmod.community.Comment
 import cn.zenoxs.tslmod.community.CommunityText
 import cn.zenoxs.tslmod.community.ImageRef
@@ -13,11 +14,25 @@ import java.time.ZoneId
 import kotlin.math.max
 import kotlin.math.min
 import net.minecraft.client.gui.components.EditBox
+import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.network.chat.Component
 
-/** 帖子详情：全文、全部图片、点赞、评论楼（一级 + 至多 3 条楼内回复）与底部评论框。 */
-internal class CommunityPostScreen(private val feed: CommunityFeedScreen, private var post: Post) : CommunityScreen(feed) {
+/**
+ * 帖子详情：全文、全部图片、点赞、评论楼（一级 + 至多 3 条楼内回复）与底部评论框。
+ *
+ * 从首页卡片进来时带着卡片数据（[feed] 非空，计数回传给首页）；从聊天链接进来时只有 id（[standalone]），
+ * 先显示加载中，失败时显示错误（404 用接口给的中文 message）并提供「用浏览器打开」原链接。
+ */
+internal class CommunityPostScreen(
+    parent: Screen?,
+    private var post: Post,
+    private val feed: CommunityFeedScreen?,
+    private val sourceUrl: String? = null,
+) : CommunityScreen(parent) {
+    /** 是否已有可显示的帖子内容（首页卡片带来的，或详情接口已返回）。 */
+    private var loaded = feed != null
+    private var loadError: UiText? = null
     private val api get() = CommunityClient.api
     private val comments = PagedList<Comment> { it.id }
     private val submitKey = SubmitKey { RequestIds.generate("c") }
@@ -55,12 +70,14 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
         input.setMaxLength(maxLength())
         input.value = draft
         input.setResponder { draft = it }
+        input.visible = loaded
         addRenderableWidget(input)
         layoutBar()
         if (initialized) return
         initialized = true
         loadPost()
-        loadComments(reset = true)
+        // 已有卡片数据时评论与全文并行加载；只有 id 时等帖子确认可见再拉评论
+        if (loaded) loadComments(reset = true)
     }
 
     // ---- 数据 ------------------------------------------------------------------------------------
@@ -68,12 +85,21 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
     private fun loadPost() {
         call(api.post(post.id)) { result ->
             when {
-                result is ApiResult.Ok -> { post = result.data.copy(pinned = post.pinned); rowsKey = null; syncFeed() }
-                result is ApiResult.Failure && result.notFound -> {
+                result is ApiResult.Ok -> {
+                    val first = !loaded
+                    post = result.data.copy(pinned = post.pinned)
+                    loaded = true; loadError = null; rowsKey = null
+                    input.visible = true
+                    syncFeed()
+                    if (first) loadComments(reset = true)
+                }
+                result is ApiResult.Failure && result.notFound && feed != null -> {
                     feed.removePost(post.id)
                     feed.toast(CommunityText.error(result), WARN)
                     back()
                 }
+                result is ApiResult.Failure && result.unauthorized -> fail(result)
+                !loaded -> loadError = CommunityText.error(result)
                 else -> fail(result)
             }
         }
@@ -93,7 +119,7 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
     }
 
     /** 首页卡片只同步计数与点赞状态（保留它的截断正文与置顶标记）。 */
-    private fun syncFeed() = feed.syncCounts(post)
+    private fun syncFeed() { feed?.syncCounts(post) }
 
     private fun toggleLike() {
         if (liking) return
@@ -105,7 +131,7 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
             liking = false
             when {
                 result is ApiResult.Ok -> post = post.copy(likedByMe = result.data.liked, likeCount = result.data.likeCount)
-                result is ApiResult.Failure && result.notFound -> { feed.removePost(before.id); fail(result); post = before }
+                result is ApiResult.Failure && result.notFound -> { feed?.removePost(before.id); fail(result); post = before }
                 else -> { post = before; fail(result) }
             }
             syncFeed()
@@ -202,6 +228,7 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
         val bw = button(g, p.x + 6, p.y + 4, backLabel, mx, my) { back() }
         drawTitle(g, p, post.title?.takeIf { it.isNotBlank() } ?: tr(CommunityText.TITLE), p.x + 6 + bw + 4)
         g.fill(p.x + 1, p.y + 24, p.right - 1, p.y + 25, 0x18FFFFFF)
+        if (!loaded) { drawPending(g, p, mx, my); return }
 
         val top = p.y + 28
         val bar = barTop(p)
@@ -224,6 +251,23 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
         }
         scrollbar(g, area, scroll, contentH)
         drawBar(g, p, bar, mx, my)
+    }
+
+    /** 只有 id、详情还没拿到：加载中，或错误 + 「用浏览器打开」。 */
+    private fun drawPending(g: CommunityGfx, p: Box, mx: Int, my: Int) {
+        val error = loadError
+        if (error == null) { centered(g, tr(CommunityText.LOADING), p.x, p.y + 28, p.w, p.h - 34, DIM); return }
+        val lines = wrap(CommunityMc.resolve(error), p.w - 32).take(4)
+        val label = tr(CommunityText.OPEN_IN_BROWSER)
+        var y = p.y + 28 + max(8, (p.h - 34 - lines.size * LINE - 10 - BUTTON_H) / 2)
+        for (line in lines) { g.text(line, p.x + (p.w - g.width(line)) / 2, y, WARN); y += LINE }
+        val url = sourceUrl ?: "${CommunityClient.baseUrl}/community/${post.id}"
+        button(g, p.x + (p.w - buttonWidth(label)) / 2, y + 10, label, mx, my) { openInBrowser(url) }
+    }
+
+    override fun onSignedOut() {
+        // 从聊天链接直接打开、令牌已失效：换成登录页，登录后回到这条帖子
+        if (feed == null) replaceWith(CommunityLoginScreen(parentScreen) { standalone(parentScreen, post.id, sourceUrl) })
     }
 
     private fun drawRow(g: CommunityGfx, row: Row, area: Box, y: Int, mx: Int, my: Int, now: Long) {
@@ -297,7 +341,7 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
     // ---- 输入 ------------------------------------------------------------------------------------
 
     override fun keyPressed(event: KeyEvent): Boolean {
-        if (!modal && input.isFocused && event.isConfirmation) { send(); return true }
+        if (!modal && loaded && input.isFocused && event.isConfirmation) { send(); return true }
         return super.keyPressed(event)
     }
 
@@ -307,6 +351,11 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
     }
 
     companion object {
+        /** 只凭帖子 id 打开（聊天链接）：先显示加载中，详情返回后再展示。 */
+        fun standalone(parent: Screen?, id: String, sourceUrl: String?) = CommunityPostScreen(
+            parent, Post(id, "moment", null, Author("", "", null, null), "", false, emptyList(), 0, 0, false, false, ""), null, sourceUrl,
+        )
+
         private const val AVATAR = 16
         private const val COMMENT_AVATAR = 12
         private const val INDENT = 16

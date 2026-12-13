@@ -172,7 +172,7 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
         val total = lines.size * LINE + 10 + BUTTON_H
         var y = p.y + max(30, (p.h - total) / 2)
         for ((line, color) in lines) { g.text(line, p.x + (p.w - g.width(line)) / 2, y, color); y += LINE }
-        button(g, p.x + (p.w - bw) / 2, y + 10, loginLabel, mx, my, Style.PRIMARY, bw) { openChild(CommunityLoginScreen(this)) }
+        button(g, p.x + (p.w - bw) / 2, y + 10, loginLabel, mx, my, Style.PRIMARY, bw) { openChild(CommunityLoginScreen(this) { user -> onSignedIn(user); null }) }
     }
 
     private fun drawHeader(g: CommunityGfx, p: Box, titleEnd: Int, mx: Int, my: Int) {
@@ -323,7 +323,7 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
         return true
     }
 
-    private fun openDetail(post: Post) = openChild(CommunityPostScreen(this, post))
+    private fun openDetail(post: Post) = openChild(CommunityPostScreen(this, post, this))
 
     companion object {
         private const val PAD = 6

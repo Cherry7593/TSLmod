@@ -10,6 +10,8 @@ import cn.zenoxs.tslmod.community.Post
 import cn.zenoxs.tslmod.community.RequestScope
 import cn.zenoxs.tslmod.community.UiText
 import com.mojang.blaze3d.platform.InputConstants
+import java.net.URI
+import java.net.URISyntaxException
 import java.util.concurrent.CompletableFuture
 import kotlin.math.max
 import kotlin.math.min
@@ -162,6 +164,20 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
     protected fun back() {
         returning = true
         CommunityMc.setScreen(parentScreen)
+    }
+
+    /** 用 [next] 替换自己（同一个父界面）：只结束自己，不动父界面链。 */
+    protected fun replaceWith(next: CommunityScreen) {
+        returning = true
+        CommunityMc.setScreen(next)
+    }
+
+    /** 走原版打开网址流程（按玩家设置弹确认框或直接开浏览器）；确认框关掉后回到本界面。 */
+    protected fun openInBrowser(url: String) {
+        val uri = try { URI(url) } catch (_: URISyntaxException) { return }
+        openingChild = true
+        CommunityLinkOpener.passThrough { clickUrlAction(minecraft, this, uri) }
+        if (CommunityMc.screen() === this) openingChild = false
     }
 
     override fun onClose() = back()

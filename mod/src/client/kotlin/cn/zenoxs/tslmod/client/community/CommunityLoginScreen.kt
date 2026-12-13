@@ -1,14 +1,23 @@
 package cn.zenoxs.tslmod.client.community
 
+import cn.zenoxs.tslmod.community.Author
 import cn.zenoxs.tslmod.community.CommunityText
 import cn.zenoxs.tslmod.community.DeviceLogin
 import kotlin.math.max
+import net.minecraft.client.gui.screens.Screen
 
 /**
  * 设备码登录：大字显示验证码，可打开浏览器或复制网址；每 tick 按状态机的节奏轮询，
  * 关闭界面即停止轮询（作用域取消在途请求，状态机作废迟到结果）。
  */
-internal class CommunityLoginScreen(private val feed: CommunityFeedScreen) : CommunityScreen(feed) {
+/**
+ * [onSignedIn] 在登录成功后调用：返回下一个界面则替换登录页（例如点聊天链接时直接进帖子），
+ * 返回 null 则回到父界面。取消登录回到父界面。
+ */
+internal class CommunityLoginScreen(
+    parent: Screen?,
+    private val onSignedIn: (Author) -> CommunityScreen?,
+) : CommunityScreen(parent) {
     private val api get() = CommunityClient.api
     private val login = DeviceLogin()
     private var started = false
@@ -34,8 +43,7 @@ internal class CommunityLoginScreen(private val feed: CommunityFeedScreen) : Com
             val success = login.state as? DeviceLogin.State.Success ?: return@call
             CommunityClient.session.signIn(success.token, success.user)
             login.cancel()
-            back()
-            feed.onSignedIn(success.user)
+            onSignedIn(success.user)?.let(::replaceWith) ?: back()
         }
     }
 

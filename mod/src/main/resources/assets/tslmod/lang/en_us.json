@@ -77,5 +77,10 @@
   "tslmod.community.image.total_too_large": "The images are too large in total. Remove a few and try again.",
   "tslmod.community.compose.empty": "Write something or add an image first.",
   "tslmod.community.compose.no_screenshots": "No screenshots yet.",
-  "tslmod.community.open_in_browser": "Open in browser"
+  "tslmod.community.open_in_browser": "Open in browser",
+  "tslmod.community.channel.commission": "Commissions",
+  "tslmod.community.channel.collection": "Collections",
+  "tslmod.community.channel.record": "Records",
+  "tslmod.community.empty.commission": "No open commissions right now.",
+  "tslmod.community.empty.collection": "No open collections right now."
 }

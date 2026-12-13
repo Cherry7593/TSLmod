@@ -36,6 +36,9 @@ object CommunityText {
     const val CHANNEL_ALL = P + "channel.all"
     const val CHANNEL_MOMENT = P + "channel.moment"
     const val CHANNEL_THREAD = P + "channel.thread"
+    const val CHANNEL_COMMISSION = P + "channel.commission"
+    const val CHANNEL_COLLECTION = P + "channel.collection"
+    const val CHANNEL_RECORD = P + "channel.record"
 
     const val REFRESH = P + "refresh"
     const val COMPOSE = P + "compose"
@@ -48,6 +51,8 @@ object CommunityText {
     const val LOAD_MORE = P + "load_more"
     const val NO_MORE = P + "no_more"
     const val EMPTY = P + "empty"
+    const val EMPTY_COMMISSION = P + "empty.commission"
+    const val EMPTY_COLLECTION = P + "empty.collection"
     const val PINNED = P + "pinned"
 
     const val TIME_JUST_NOW = P + "time.just_now"

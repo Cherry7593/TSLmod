@@ -223,6 +223,8 @@ class CommunityStorageTest {
             CommunityText.COMPOSE_EMPTY to "写点字或加张图再发。", CommunityText.NO_SCREENSHOTS to "截图文件夹里还没有图。",
             CommunityText.ERROR_RATE_LIMITED to "操作太快了，歇一会儿再试。", CommunityText.ERROR_GENERIC to "出了点问题，稍后再试。",
             CommunityText.OPEN_IN_BROWSER to "用浏览器打开",
+            CommunityText.CHANNEL_COMMISSION to "委托", CommunityText.CHANNEL_COLLECTION to "征集", CommunityText.CHANNEL_RECORD to "纪录",
+            CommunityText.EMPTY_COMMISSION to "现在没有进行中的委托。", CommunityText.EMPTY_COLLECTION to "现在没有进行中的征集。",
         )
         for ((key, text) in finalized) assertEquals(text, zh[key].asString, key)
         assertEquals(keys.toSet(), finalized.keys + CommunityText.TITLE, "每个键都有定稿文案核对")

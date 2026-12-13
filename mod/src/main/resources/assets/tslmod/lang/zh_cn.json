@@ -77,5 +77,10 @@
   "tslmod.community.image.total_too_large": "图片加起来太大了，少放几张再试。",
   "tslmod.community.compose.empty": "写点字或加张图再发。",
   "tslmod.community.compose.no_screenshots": "截图文件夹里还没有图。",
-  "tslmod.community.open_in_browser": "用浏览器打开"
+  "tslmod.community.open_in_browser": "用浏览器打开",
+  "tslmod.community.channel.commission": "委托",
+  "tslmod.community.channel.collection": "征集",
+  "tslmod.community.channel.record": "纪录",
+  "tslmod.community.empty.commission": "现在没有进行中的委托。",
+  "tslmod.community.empty.collection": "现在没有进行中的征集。"
 }

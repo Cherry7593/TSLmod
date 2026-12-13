@@ -8,6 +8,7 @@ import cn.zenoxs.tslmod.community.ImageRef
 import cn.zenoxs.tslmod.community.PagedList
 import cn.zenoxs.tslmod.community.Post
 import cn.zenoxs.tslmod.community.RequestIds
+import cn.zenoxs.tslmod.community.SmoothScroll
 import cn.zenoxs.tslmod.community.SubmitKey
 import cn.zenoxs.tslmod.community.UiText
 import java.time.ZoneId
@@ -39,7 +40,7 @@ internal class CommunityPostScreen(
     private val comments = PagedList<Comment> { it.id }
     private val submitKey = SubmitKey { RequestIds.generate("c") }
     private var initialized = false
-    private var scroll = 0
+    private val scroll = SmoothScroll()
     private var draft = ""
     private var replyTo: Comment? = null
     private var sending = false
@@ -239,12 +240,12 @@ internal class CommunityPostScreen(
         val area = Box(p.x + 8, top, p.w - 16, bar - 4 - top)
         val laid = buildRows(area.w - 6)
         val contentH = laid.sumOf { it.h }
-        scroll = scroll.coerceIn(0, max(0, contentH - area.h))
-        if (comments.canLoadMore && scroll + area.h >= contentH - 60) loadComments(reset = false)
+        val offset = scrollFrame(scroll, area, contentH)
+        if (comments.canLoadMore && scroll.nearEnd(60.0)) loadComments(reset = false)
 
         g.scissor(area.x, area.y, area.right, area.bottom)
         try {
-            var y = area.y - scroll
+            var y = area.y - offset
             val now = System.currentTimeMillis()
             for (row in laid) {
                 if (y + row.h >= area.y && y <= area.bottom) drawRow(g, row, area, y, mx, my, now)
@@ -253,7 +254,7 @@ internal class CommunityPostScreen(
         } finally {
             g.endScissor()
         }
-        scrollbar(g, area, scroll, contentH)
+        scrollbar(g, area, offset, contentH)
         drawBar(g, p, bar, mx, my)
     }
 
@@ -295,9 +296,11 @@ internal class CommunityPostScreen(
             is Row.Header -> {
                 avatar(g, post.author, x, y, AVATAR)
                 val time = " · " + CommunityMc.resolve(CommunityText.relativeTime(post.createdAt, now, ZoneId.systemDefault()))
-                val name = ellipsize(post.author.nickname, max(0, w - AVATAR - 4 - g.width(time)))
+                val tagW = kindTagWidth(post.kind)
+                val name = ellipsize(post.author.nickname, max(0, w - AVATAR - 4 - g.width(time) - (if (tagW > 0) tagW + 4 else 0)))
                 g.text(name, x + AVATAR + 4, y + 4, TEXT)
                 g.text(time, x + AVATAR + 4 + g.width(name), y + 4, DIM)
+                kindTag(g, post.kind, x + AVATAR + 4 + g.width(name) + g.width(time) + 4, y + 2)
             }
             is Row.Line -> g.text(row.text, x, y, row.color)
             is Row.Space -> {}
@@ -364,7 +367,7 @@ internal class CommunityPostScreen(
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
-        scroll = max(0, scroll - (scrollY * 24).toInt())
+        wheel(scroll, scrollY)
         return true
     }
 

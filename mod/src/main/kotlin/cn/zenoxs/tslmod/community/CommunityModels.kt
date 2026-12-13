@@ -66,11 +66,29 @@ data class LikeResult(val liked: Boolean, val likeCount: Int)
 
 data class PublishResult(val post: Post, val deduplicated: Boolean)
 
-/** 频道切换：全部（混合流）/ 动态 / 长帖，对应 feed 的 `kind` 缺省 / `moment` / `thread`。 */
-enum class FeedChannel(val kind: String?, val labelKey: String) {
+/**
+ * 频道切换，对应 feed 的 `kind`（契约 3.3）：全部（混合流，缺省）/ 动态 / 长帖 / 委托 / 征集 / 纪录。
+ * 委托、征集频道服务端只列进行中的，为空时用各自的文案。
+ */
+enum class FeedChannel(val kind: String?, val labelKey: String, val emptyKey: String = CommunityText.EMPTY) {
     ALL(null, CommunityText.CHANNEL_ALL),
     MOMENT("moment", CommunityText.CHANNEL_MOMENT),
     THREAD("thread", CommunityText.CHANNEL_THREAD),
+    COMMISSION("commission", CommunityText.CHANNEL_COMMISSION, CommunityText.EMPTY_COMMISSION),
+    COLLECTION("collection", CommunityText.CHANNEL_COLLECTION, CommunityText.EMPTY_COLLECTION),
+    RECORD("record", CommunityText.CHANNEL_RECORD),
+}
+
+/** 帖子类型小标签：动态与未知类型不显示；委托用暖色强调。 */
+enum class PostKindTag(val kind: String, val labelKey: String, val warm: Boolean = false) {
+    THREAD("thread", CommunityText.CHANNEL_THREAD),
+    COMMISSION("commission", CommunityText.CHANNEL_COMMISSION, warm = true),
+    COLLECTION("collection", CommunityText.CHANNEL_COLLECTION),
+    RECORD("record", CommunityText.CHANNEL_RECORD);
+
+    companion object {
+        fun of(kind: String): PostKindTag? = entries.firstOrNull { it.kind == kind }
+    }
 }
 
 /** 请求结果：成功、服务端错误外壳（或非 JSON 的 HTTP 错误）、网络层失败。 */

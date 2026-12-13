@@ -7,6 +7,7 @@ import cn.zenoxs.tslmod.community.CommunityTextLayout
 import cn.zenoxs.tslmod.community.FeedChannel
 import cn.zenoxs.tslmod.community.PagedList
 import cn.zenoxs.tslmod.community.Post
+import cn.zenoxs.tslmod.community.SmoothScroll
 import cn.zenoxs.tslmod.community.UiText
 import java.time.ZoneId
 import kotlin.math.max
@@ -19,7 +20,7 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
     private val api get() = CommunityClient.api
     private var channel = FeedChannel.ALL
     private val posts = PagedList<Post> { it.id }
-    private var scroll = 0
+    private val scroll = SmoothScroll()
     private var initialized = false
     private var accountMenu = false
     private var confirmLogout = false
@@ -53,7 +54,7 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
     }
 
     private fun refresh() {
-        scroll = 0
+        scroll.jumpTo(0.0)
         load(reset = true)
     }
 
@@ -201,18 +202,28 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
         }
     }
 
+    /**
+     * 频道页签独占第二行（不与右上角按钮同行）。放不下时先收紧内边距，仍放不下再平分宽度、文字省略，
+     * 六个页签始终都在面板内、互不重叠。
+     */
     private fun drawTabs(g: CommunityGfx, p: Box, mx: Int, my: Int) {
+        val channels = FeedChannel.entries
+        val labels = channels.map { tr(it.labelKey) }
+        val room = p.w - 16
+        val gap = 2
+        val pad = listOf(12, 8, 4).firstOrNull { pad -> labels.sumOf { g.width(it) + pad } + gap * (labels.size - 1) <= room }
+        val widths = if (pad != null) labels.map { g.width(it) + pad } else List(labels.size) { (room - gap * (labels.size - 1)) / labels.size }
         var x = p.x + 8
         val y = p.y + 24
-        for (c in FeedChannel.entries) {
-            val label = tr(c.labelKey)
-            val w = g.width(label) + 12
+        channels.forEachIndexed { i, c ->
+            val w = widths[i]
+            val label = ellipsize(labels[i], w - 2)
             val active = c == channel
             val hovered = mx >= x && my >= y && mx < x + w && my < y + 14
-            g.text(label, x + 6, y + 3, if (active) TEXT else if (hovered) SOFT else DIM)
-            if (active) g.fill(x + 4, y + 13, x + w - 4, y + 15, ACCENT)
+            g.text(label, x + (w - g.width(label) + 1) / 2, y + 3, if (active) TEXT else if (hovered) SOFT else DIM)
+            if (active) g.fill(x + 2, y + 13, x + w - 2, y + 15, ACCENT)
             clickable(x, y, w, 15) { if (channel != c) { channel = c; refresh() } }
-            x += w + 2
+            x += w + gap
         }
     }
 
@@ -220,22 +231,23 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
         val cardW = area.w - 6
         val laid = layoutCards(cardW)
         val contentH = laid.sumOf { it.height + CARD_GAP } + FOOTER_H
-        scroll = scroll.coerceIn(0, max(0, contentH - area.h))
-        if (posts.canLoadMore && scroll + area.h >= contentH - 60) load(reset = false)
+        val offset = scrollFrame(scroll, area, contentH)
+        // 按目标值判断：平滑滚动途中不会重复触发
+        if (posts.canLoadMore && scroll.nearEnd(60.0)) load(reset = false)
 
         g.scissor(area.x, area.y, area.right, area.bottom)
         try {
-            var y = area.y - scroll
+            var y = area.y - offset
             val now = System.currentTimeMillis()
             for (card in laid) {
                 if (y + card.height >= area.y && y <= area.bottom) drawCard(g, card, area.x, y, cardW, area, mx, my, now)
                 y += card.height + CARD_GAP
             }
-            pageFooter(g, posts, area, area.x, y, cardW, mx, my, tr(CommunityText.EMPTY), tr(CommunityText.NO_MORE)) { load(it) }
+            pageFooter(g, posts, area, area.x, y, cardW, mx, my, tr(channel.emptyKey), tr(CommunityText.NO_MORE)) { load(it) }
         } finally {
             g.endScissor()
         }
-        scrollbar(g, area, scroll, contentH)
+        scrollbar(g, area, offset, contentH)
     }
 
     private fun drawCard(g: CommunityGfx, card: Card, x: Int, y: Int, w: Int, clip: Box, mx: Int, my: Int, now: Long) {
@@ -252,10 +264,12 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
         val time = CommunityMc.resolve(CommunityText.relativeTime(post.createdAt, now, ZoneId.systemDefault()))
         val pinned = if (post.pinned) tr(CommunityText.PINNED) else null
         val pinnedW = pinned?.let { g.width(it) + 8 } ?: 0
-        val nameRoom = inner - AVATAR - 4 - g.width(" · $time") - pinnedW - 4
+        val tagW = kindTagWidth(post.kind)
+        val nameRoom = inner - AVATAR - 4 - g.width(" · $time") - (if (tagW > 0) tagW + 4 else 0) - pinnedW - 4
         val name = ellipsize(post.author.nickname, max(0, nameRoom))
         g.text(name, left + AVATAR + 4, cy + 4, TEXT)
         g.text(" · $time", left + AVATAR + 4 + g.width(name), cy + 4, DIM)
+        kindTag(g, post.kind, left + AVATAR + 4 + g.width(name) + g.width(" · $time") + 4, cy + 2)
         if (pinned != null) {
             val px = x + w - PAD - pinnedW
             g.border(px, cy + 2, px + pinnedW, cy + 14, withAlpha(ACCENT, 0xA0))
@@ -319,7 +333,7 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, scrollX: Double, scrollY: Double): Boolean {
         if (modal || !session.loggedIn) return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY)
-        scroll = max(0, scroll - (scrollY * SCROLL_STEP).toInt())
+        wheel(scroll, scrollY)
         return true
     }
 
@@ -330,6 +344,5 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
         private const val AVATAR = 16
         private const val CARD_GAP = 6
         private const val MAX_LINES = 6
-        private const val SCROLL_STEP = 24
     }
 }

@@ -7,6 +7,8 @@ import cn.zenoxs.tslmod.community.CommunityTextLayout
 import cn.zenoxs.tslmod.community.ImageRef
 import cn.zenoxs.tslmod.community.PagedList
 import cn.zenoxs.tslmod.community.Post
+import cn.zenoxs.tslmod.community.PostKindTag
+import cn.zenoxs.tslmod.community.SmoothScroll
 import cn.zenoxs.tslmod.community.RequestScope
 import cn.zenoxs.tslmod.community.UiText
 import com.mojang.blaze3d.platform.InputConstants
@@ -410,6 +412,37 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
             list.canLoadMore -> if (buttonVisible) button(g, x + (w - buttonWidth(label)) / 2, by, label, mx, my, clip = clip) { load(false) }
             list.exhausted && endText != null -> centered(g, endText, x, y, w, FOOTER_H, MUTED)
         }
+    }
+
+    /** 每帧推进一个平滑滚动区域：按内容高度夹紧范围、按时间逼近目标，返回本帧的滚动偏移。 */
+    protected fun scrollFrame(scroll: SmoothScroll, area: Box, contentH: Int): Int {
+        scroll.setMax((contentH - area.h).toDouble())
+        scroll.update(System.currentTimeMillis())
+        return scroll.offset
+    }
+
+    /** 滚轮一格（向上为正）换算成目标位移。 */
+    protected fun wheel(scroll: SmoothScroll, scrollY: Double) = scroll.scrollBy(-scrollY * SmoothScroll.WHEEL_STEP)
+
+    /** 帖子类型小标签（圆角色块）；动态与未知类型不画，返回 0。 */
+    protected fun kindTagWidth(kind: String) = PostKindTag.of(kind)?.let { font.width(tr(it.labelKey)) + 8 } ?: 0
+
+    protected fun kindTag(g: CommunityGfx, kind: String, x: Int, y: Int): Int {
+        val tag = PostKindTag.of(kind) ?: return 0
+        val label = tr(tag.labelKey)
+        val w = g.width(label) + 8
+        val color = when (tag) {
+            PostKindTag.COMMISSION -> 0xFFFFA05A.toInt()
+            PostKindTag.COLLECTION -> OK
+            PostKindTag.RECORD -> 0xFFC8A8FF.toInt()
+            PostKindTag.THREAD -> LINK
+        }
+        val bg = withAlpha(color, if (tag.warm) 0x55 else 0x33)
+        g.fill(x + 1, y, x + w - 1, y + 11, bg)
+        g.fill(x, y + 1, x + 1, y + 10, bg)
+        g.fill(x + w - 1, y + 1, x + w, y + 10, bg)
+        g.text(label, x + 4, y + 2, color)
+        return w
     }
 
     /** 竖向滚动条。 */

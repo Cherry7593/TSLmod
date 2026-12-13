@@ -5,6 +5,8 @@ import cn.zenoxs.tslmod.community.Author
 import cn.zenoxs.tslmod.community.CommunityText
 import cn.zenoxs.tslmod.community.CommunityTextLayout
 import cn.zenoxs.tslmod.community.ImageRef
+import cn.zenoxs.tslmod.community.PagedList
+import cn.zenoxs.tslmod.community.Post
 import cn.zenoxs.tslmod.community.RequestScope
 import cn.zenoxs.tslmod.community.UiText
 import com.mojang.blaze3d.platform.InputConstants
@@ -353,6 +355,43 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
 
     protected fun gridHeight(images: List<ImageRef>, w: Int, cellMax: Int = 96) = if (images.isEmpty()) 0 else min(cellMax, (w - GAP * 2) / 3)
 
+    /** 点赞按钮 + 评论数。 */
+    protected fun likeRow(g: CommunityGfx, post: Post, x: Int, y: Int, clip: Box, mx: Int, my: Int, toggle: () -> Unit) {
+        val label = "${tr(if (post.likedByMe) CommunityText.LIKED else CommunityText.LIKE)} ${post.likeCount}"
+        val w = g.width(label) + 10
+        val hovered = mx >= x && my >= y && mx < x + w && my < y + CHIP_H && clip.contains(mx, my)
+        g.fill(x, y, x + w, y + CHIP_H, if (hovered) 0xFF3A3A3F.toInt() else 0xFF26262B.toInt())
+        g.text(label, x + 5, y + 3, if (post.likedByMe) LIKED else SOFT)
+        clickable(x, y, w, CHIP_H, clip, toggle)
+        g.text(tr(CommunityText.COMMENTS, post.commentCount), x + w + 8, y + 3, DIM)
+    }
+
+    /**
+     * 分页列表底栏：加载中 / 出错 + 重试 / 空列表文案 / 到底文案 / 「加载更多」。
+     * [load] 的参数表示是否从头加载（首屏出错后重试要从头来）。
+     */
+    protected fun pageFooter(
+        g: CommunityGfx, list: PagedList<*>, clip: Box, x: Int, y: Int, w: Int, mx: Int, my: Int,
+        emptyText: String, endText: String?, load: (reset: Boolean) -> Unit,
+    ) {
+        val label = tr(CommunityText.LOAD_MORE)
+        val by = y + (FOOTER_H - BUTTON_H) / 2
+        val buttonVisible = by + BUTTON_H > clip.y && by < clip.bottom
+        val error = list.error
+        when {
+            list.loading -> centered(g, tr(CommunityText.LOADING), x, y, w, FOOTER_H, DIM)
+            error != null -> {
+                val text = ellipsize(CommunityMc.resolve(error), w - buttonWidth(label) - 12)
+                val sx = x + (w - g.width(text) - 8 - buttonWidth(label)) / 2
+                g.text(text, sx, by + 4, WARN)
+                if (buttonVisible) button(g, sx + g.width(text) + 8, by, label, mx, my) { list.clearError(); load(!list.loaded) }
+            }
+            list.loaded && list.items.isEmpty() -> centered(g, emptyText, x, y, w, FOOTER_H, DIM)
+            list.canLoadMore -> if (buttonVisible) button(g, x + (w - buttonWidth(label)) / 2, by, label, mx, my) { load(false) }
+            list.exhausted && endText != null -> centered(g, endText, x, y, w, FOOTER_H, MUTED)
+        }
+    }
+
     /** 竖向滚动条。 */
     protected fun scrollbar(g: CommunityGfx, area: Box, scroll: Int, content: Int) {
         if (content <= area.h) return
@@ -367,6 +406,8 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
         const val LINE = 10
         const val BUTTON_H = 16
         const val GAP = 3
+        const val CHIP_H = 14
+        const val FOOTER_H = 30
         private const val TOAST_MS = 3500L
 
         const val PANEL_BG = 0xF0121216.toInt()

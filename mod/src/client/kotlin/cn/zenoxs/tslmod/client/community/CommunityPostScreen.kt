@@ -38,7 +38,7 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
         class Divider : Row(9)
         class Reply(val comment: Comment, val depth: Int, val lines: List<String>, val gridH: Int, h: Int) : Row(h)
         class MoreReplies : Row(LINE + 4)
-        class Footer : Row(30)
+        class Footer : Row(FOOTER_H)
     }
 
     private var rows: List<Row> = emptyList()
@@ -248,20 +248,12 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
                     clickable(cx, cy, row.cell, row.cell, area) { openChild(CommunityImageViewer(this, post.images, i)) }
                 }
             }
-            is Row.Actions -> {
-                val like = "${tr(if (post.likedByMe) CommunityText.LIKED else CommunityText.LIKE)} ${post.likeCount}"
-                val lw = g.width(like) + 10
-                val hovered = mx >= x && my >= y && mx < x + lw && my < y + CHIP_H && area.contains(mx, my)
-                g.fill(x, y, x + lw, y + CHIP_H, if (hovered) 0xFF3A3A3F.toInt() else 0xFF26262B.toInt())
-                g.text(like, x + 5, y + 3, if (post.likedByMe) LIKED else SOFT)
-                clickable(x, y, lw, CHIP_H, area) { toggleLike() }
-                g.text(tr(CommunityText.COMMENTS, post.commentCount), x + lw + 8, y + 3, DIM)
-            }
+            is Row.Actions -> likeRow(g, post, x, y, area, mx, my) { toggleLike() }
             is Row.Reply -> drawReply(g, row, area, x + row.depth * INDENT, y, w - row.depth * INDENT, mx, my, now)
             is Row.MoreReplies -> link(g, tr(CommunityText.MORE_REPLIES), x + INDENT + COMMENT_AVATAR + 4, y + 1, mx, my, clip = area) {
                 CommunityMc.openUri("${CommunityClient.baseUrl}/community/${post.id}")
             }
-            is Row.Footer -> drawFooter(g, area, x, y, w, mx, my)
+            is Row.Footer -> pageFooter(g, comments, area, x, y, w, mx, my, tr(CommunityText.NO_COMMENTS), null) { loadComments(it) }
         }
     }
 
@@ -286,27 +278,6 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
         for (line in row.lines) { g.text(line, tx, ly, if (c.removed) MUTED else SOFT); ly += LINE }
         if (row.gridH > 0) {
             imageGrid(g, c.images, tx, ly + 3, inner, area, mx, my, cellMax = 60) { i -> openChild(CommunityImageViewer(this, c.images, i)) }
-        }
-    }
-
-    private fun drawFooter(g: CommunityGfx, clip: Box, x: Int, y: Int, w: Int, mx: Int, my: Int) {
-        val error = comments.error
-        val label = tr(CommunityText.LOAD_MORE)
-        val by = y + (30 - BUTTON_H) / 2
-        when {
-            comments.loading -> centered(g, tr(CommunityText.LOADING), x, y, w, 30, DIM)
-            error != null -> {
-                val text = ellipsize(CommunityMc.resolve(error), w - buttonWidth(label) - 12)
-                val sx = x + (w - g.width(text) - 8 - buttonWidth(label)) / 2
-                g.text(text, sx, y + 11, WARN)
-                if (by + BUTTON_H > clip.y && by < clip.bottom) {
-                    button(g, sx + g.width(text) + 8, by, label, mx, my) { comments.clearError(); loadComments(reset = !comments.loaded) }
-                }
-            }
-            comments.loaded && comments.items.isEmpty() -> centered(g, tr(CommunityText.NO_COMMENTS), x, y, w, 30, DIM)
-            comments.canLoadMore -> if (by + BUTTON_H > clip.y && by < clip.bottom) {
-                button(g, x + (w - buttonWidth(label)) / 2, by, label, mx, my) { loadComments(reset = false) }
-            }
         }
     }
 
@@ -339,6 +310,5 @@ internal class CommunityPostScreen(private val feed: CommunityFeedScreen, privat
         private const val AVATAR = 16
         private const val COMMENT_AVATAR = 12
         private const val INDENT = 16
-        private const val CHIP_H = 14
     }
 }

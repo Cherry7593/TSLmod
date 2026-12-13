@@ -227,7 +227,7 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
                 if (y + card.height >= area.y && y <= area.bottom) drawCard(g, card, area.x, y, cardW, area, mx, my, now)
                 y += card.height + CARD_GAP
             }
-            drawFooter(g, area, area.x, y, cardW, mx, my)
+            pageFooter(g, posts, area, area.x, y, cardW, mx, my, tr(CommunityText.EMPTY), tr(CommunityText.NO_MORE)) { load(it) }
         } finally {
             g.endScissor()
         }
@@ -272,39 +272,7 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
             cy += card.gridH
         }
         cy += 4
-        val likeLabel = "${tr(if (post.likedByMe) CommunityText.LIKED else CommunityText.LIKE)} ${post.likeCount}"
-        val likeW = g.width(likeLabel) + 10
-        val likeHover = mx >= left && my >= cy && mx < left + likeW && my < cy + CHIP_H && clip.contains(mx, my)
-        g.fill(left, cy, left + likeW, cy + CHIP_H, if (likeHover) 0xFF3A3A3F.toInt() else 0xFF26262B.toInt())
-        g.text(likeLabel, left + 5, cy + 3, if (post.likedByMe) LIKED else SOFT)
-        clickable(left, cy, likeW, CHIP_H, clip) { toggleLike(post) }
-        g.text(tr(CommunityText.COMMENTS, post.commentCount), left + likeW + 8, cy + 3, DIM)
-    }
-
-    private fun drawFooter(g: CommunityGfx, clip: Box, x: Int, y: Int, w: Int, mx: Int, my: Int) {
-        val error = posts.error
-        when {
-            posts.loading -> centered(g, tr(CommunityText.LOADING), x, y, w, FOOTER_H, DIM)
-            error != null -> {
-                val label = tr(CommunityText.LOAD_MORE)
-                val text = ellipsize(CommunityMc.resolve(error), w - buttonWidth(label) - 12)
-                val total = g.width(text) + 8 + buttonWidth(label)
-                val sx = x + (w - total) / 2
-                g.text(text, sx, y + 8, WARN)
-                val by = y + (FOOTER_H - BUTTON_H) / 2
-                if (by + BUTTON_H > clip.y && by < clip.bottom) {
-                    button(g, sx + g.width(text) + 8, by, label, mx, my) { posts.clearError(); load(reset = !posts.loaded) }
-                }
-            }
-            posts.loaded && posts.items.isEmpty() -> centered(g, tr(CommunityText.EMPTY), x, y + 20, w, FOOTER_H, DIM)
-            posts.exhausted -> centered(g, tr(CommunityText.NO_MORE), x, y, w, FOOTER_H, MUTED)
-            posts.canLoadMore -> {
-                val label = tr(CommunityText.LOAD_MORE)
-                val bw = buttonWidth(label)
-                val by = y + (FOOTER_H - BUTTON_H) / 2
-                if (by + BUTTON_H > clip.y && by < clip.bottom) button(g, x + (w - bw) / 2, by, label, mx, my) { load(reset = false) }
-            }
-        }
+        likeRow(g, post, left, cy, clip, mx, my) { toggleLike(post) }
     }
 
     override fun drawOverlay(g: CommunityGfx, mx: Int, my: Int) {
@@ -356,9 +324,7 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
     companion object {
         private const val PAD = 6
         private const val AVATAR = 16
-        private const val CHIP_H = 14
         private const val CARD_GAP = 6
-        private const val FOOTER_H = 30
         private const val MAX_LINES = 6
         private const val SCROLL_STEP = 24
     }

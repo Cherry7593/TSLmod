@@ -116,6 +116,75 @@ class ChatStateTest {
         s.select("all"); msg("local", 8); assertEquals(1, s.unread("local"))
     }
 
+    private fun mention(channel: String, n: Int, browsing: Boolean = false) =
+        s.accept(Packet.Message(channel, row(n)), browsing, "Yui") { "@Yui 你好" }
+
+    private fun assertPublicAlerts(global: Int, local: Int, total: Int) {
+        assertEquals(global, s.unread("global")); assertEquals(global, s.mentionCount("global"))
+        assertEquals(local, s.unread("local")); assertEquals(local, s.mentionCount("local"))
+        assertEquals(total, s.totalMentions)
+    }
+
+    @Test fun `reading either public view suppresses both copies in either delivery order`() {
+        snapshot("global", "local")
+        for (view in listOf("global", "local")) {
+            val other = if (view == "local") "global" else "local"
+            s.select(view)
+            val first = if (view == "local") 1 else 3
+            mention(view, first, browsing = true)
+            mention(other, first)
+            assertPublicAlerts(0, 0, 0)
+
+            mention(other, first + 1, browsing = true)
+            assertEquals(1, s.mentionCount(other))
+            mention(view, first + 1, browsing = true)
+            assertPublicAlerts(0, 0, 0)
+        }
+    }
+
+    @Test fun `closed chat alerts once per public message and reading local preserves remote alerts`() {
+        snapshot("global", "local"); s.select("local")
+        mention("global", 1); mention("local", 1); mention("local", 1)
+        assertPublicAlerts(1, 1, 1)
+        assertEquals(listOf("@你 +1"), ChatAlertSummary.labels(s.unread("pm"), s.totalMentions))
+        mention("global", 2)
+        assertPublicAlerts(2, 1, 2)
+        s.markSelectedRead()
+        assertPublicAlerts(1, 0, 1)
+        mention("local", 3); mention("global", 3)
+        assertPublicAlerts(2, 1, 2)
+        s.select("global")
+        assertPublicAlerts(0, 0, 0)
+        mention("global", 4); mention("local", 4)
+        s.select("local")
+        assertPublicAlerts(0, 0, 0)
+    }
+
+    @Test fun `all merges history and live public copies without changing individual views`() {
+        snapshot("global", "local", "town", "pm")
+        history("local", true, true, 1); history("global", true, true, 1, 2)
+        mention("global", 3); mention("local", 3)
+        live("town", 4); live("pm", 5, "Alex")
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m5"), ids("all"))
+        assertEquals(listOf("m1", "m2", "m3"), ids("global"))
+        assertEquals(listOf("m1", "m3"), ids("local"))
+        s.select("all")
+        assertEquals(0, s.totalMentions)
+        assertEquals(1, s.unread("global")); assertEquals(1, s.unread("local"))
+    }
+
+    @Test fun `history suppresses a late public echo without linking town or PM badges`() {
+        snapshot("global", "local", "town", "pm")
+        history("local", true, true, 1)
+        mention("global", 1)
+        assertPublicAlerts(0, 0, 0)
+        mention("global", 2); mention("local", 2); mention("town", 2); live("pm", 2, "Alex")
+        assertEquals(2, s.totalMentions)
+        s.select("local")
+        assertPublicAlerts(0, 0, 1)
+        assertEquals(1, s.unread("town")); assertEquals(1, s.unread("pm"))
+    }
+
     @Test fun `invalid packet aborts partial snapshots without touching published state`() {
         snapshot("global"); history("global", true, false, 1)
         s.accept(Packet.State("local", null, listOf(ch("local")), true, false)); s.discardPartial()

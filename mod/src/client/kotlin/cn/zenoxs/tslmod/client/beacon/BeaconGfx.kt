@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
+import net.minecraft.resources.Identifier
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor as Gfx
 //?} else {
@@ -18,6 +19,10 @@ import net.minecraft.client.gui.GuiGraphicsExtractor as Gfx
 internal class BeaconGfx(private val g: Gfx, val font: Font) {
     fun fill(x1: Int, y1: Int, x2: Int, y2: Int, argb: Int) {
         if (x2 > x1 && y2 > y1) g.fill(x1, y1, x2, y2, argb)
+    }
+
+    fun blit(id: Identifier, x0: Int, y0: Int, x1: Int, y1: Int) {
+        g.blit(id, x0, y0, x1, y1, 0f, 1f, 0f, 1f)
     }
 
     /** 1px 描边（不含填充）。 */

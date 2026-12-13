@@ -2,6 +2,7 @@ package cn.zenoxs.tslmod.client.beacon
 
 import cn.zenoxs.tslmod.beacon.BeaconTerrainCache
 import cn.zenoxs.tslmod.beacon.BeaconTerrainColor
+import cn.zenoxs.tslmod.beacon.BeaconTerrainSampling
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.ExecutionException
@@ -25,17 +26,15 @@ import org.slf4j.LoggerFactory
 /**
  * 客户端地形底图：采样已加载区块的顶层地图色 + 坡度明暗，写入 [BeaconTerrainCache]。
  *
- * - 区块加载时入队，客户端每 tick 最多采样 [PER_TICK] 个，零掉帧；
+ * - 区块加载时入队，每 tick 通常采样 [PER_TICK] 个，工作台打开时加倍；
  * - 每 2 秒把玩家脚下 3×3 区块重新入队，方块改动会慢慢刷新进缓存；
- * - 打开信标界面时立即同步采样 25×25 内当前已加载的区块；
+ * - 打开信标界面时优先分帧采样附近已加载的区块；
  * - 切换世界/维度、断线和每 30 秒（有改动时）在后台线程原子落盘。
  */
 internal object BeaconTerrain {
     private const val PER_TICK = 4
     private const val REFRESH_TICKS = 40
     private const val SAVE_TICKS = 600
-    /** 打开界面时，近期已采样过的区块不重复同步采样（单位：tick）。 */
-    private const val FRESH_TICKS = 200
 
     private val logger = LoggerFactory.getLogger("tslmod")
     private var started = false
@@ -79,7 +78,7 @@ internal object BeaconTerrain {
         ensureLevel(level)
         if (level == null) return
         ticks++
-        var budget = PER_TICK
+        var budget = if (BeaconMc.screen(mc) is BeaconWorkbenchScreen) PER_TICK * 2 else PER_TICK
         val it = queue.iterator()
         while (budget > 0 && it.hasNext()) {
             val k = it.next(); it.remove()
@@ -96,19 +95,13 @@ internal object BeaconTerrain {
         if (ticks % SAVE_TICKS == 0L) save()
     }
 
-    /** 同步采样以 ([cx], [cz]) 为中心、半径 [radius] 内当前已加载的区块（打开界面时调用）。 */
     fun sampleAround(cx: Int, cz: Int, radius: Int) {
-        val mc = Minecraft.getInstance()
-        val level = mc.level ?: return
+        val level = Minecraft.getInstance().level ?: return
         ensureLevel(level)
-        for (z in cz - radius..cz + radius) for (x in cx - radius..cx + radius) {
-            val k = BeaconTerrainCache.key(x, z)
-            val last = sampledAt[k]
-            if (last != null && ticks - last < FRESH_TICKS) continue
-            val chunk = loaded(level, x, z) ?: continue
-            sample(level, chunk, x, z)
-            queue.remove(k)
+        val sampleCenter = BeaconTerrainSampling.prioritize(queue, cache, sampledAt, ticks, cx, cz, radius) { x, z ->
+            loaded(level, x, z) != null
         }
+        if (sampleCenter) loaded(level, cx, cz)?.let { sample(level, it, cx, cz) }
     }
 
     private fun loaded(level: ClientLevel, cx: Int, cz: Int): LevelChunk? =

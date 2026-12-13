@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "cn.zenoxs.tslmod.client.mixin.community",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "ScreenClickUrlMixin"
+  ],
+  "injectors": {"defaultRequire": 1}
+}

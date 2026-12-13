@@ -6,6 +6,8 @@ import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import java.io.IOException
+import java.net.URI
+import java.net.URISyntaxException
 import java.nio.charset.MalformedInputException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
@@ -44,11 +46,40 @@ data class XaeroSyncConfig(
     }
 }
 
+/** 游戏内 TSL 社区。登录令牌不在这里，单独存在 `config/tslmod/community-token`。 */
+data class CommunityConfig(
+    /** 官网地址（不带末尾 `/`）；本地预览测试时可改成 `http://localhost:3000` 之类。 */
+    val baseUrl: String = DEFAULT_BASE_URL,
+    /** 聊天等文本里点社区帖子链接时直接在游戏里打开详情；关掉则完全走原版打开网址流程。 */
+    val openLinksInGame: Boolean = true,
+) {
+    companion object {
+        const val DEFAULT_BASE_URL = "https://zenoxs.cn"
+
+        private val LOOPBACK = setOf("localhost", "127.0.0.1", "[::1]")
+
+        /**
+         * 只接受带主机名、无查询串与账号信息的 https 地址；明文 http 只允许本机回环（联调用），
+         * 免得令牌在网络上明文传输。去掉末尾 `/`；不合法时返回 null。
+         */
+        fun normalizeBaseUrl(raw: String): String? {
+            val text = raw.trim().trimEnd('/')
+            val uri = try { URI(text) } catch (_: URISyntaxException) { return null }
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host?.lowercase()
+            if (host.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null || uri.rawUserInfo != null) return null
+            if (scheme != "https" && !(scheme == "http" && host in LOOPBACK)) return null
+            return text
+        }
+    }
+}
+
 /** Shared configuration grouped by module; loading an existing file never rewrites it. */
 data class TslModConfig(
     val schemaVersion: Int = 1,
     val chat: ChatConfig = ChatConfig(),
     val xaero: XaeroSyncConfig = XaeroSyncConfig(),
+    val community: CommunityConfig = CommunityConfig(),
 ) {
     fun save(file: Path) {
         // Re-read at save time so unknown keys at top level or inside module sections survive.
@@ -70,6 +101,9 @@ data class TslModConfig(
         val xaeroObj = (obj["xaero"] as? JsonObject) ?: JsonObject()
         gson.toJsonTree(xaero).asJsonObject.entrySet().forEach { (key, value) -> xaeroObj.add(key, value) }
         obj.add("xaero", xaeroObj)
+        val communityObj = (obj["community"] as? JsonObject) ?: JsonObject()
+        gson.toJsonTree(community).asJsonObject.entrySet().forEach { (key, value) -> communityObj.add(key, value) }
+        obj.add("community", communityObj)
 
         val parent = file.toAbsolutePath().parent
         Files.createDirectories(parent)
@@ -138,6 +172,7 @@ data class TslModConfig(
             val chatDefaults = defaults.chat
             return TslModConfig(
                 xaero = readXaero(obj["xaero"] as? JsonObject, defaults.xaero),
+                community = readCommunity(obj["community"] as? JsonObject, defaults.community),
                 schemaVersion = version,
                 chat = ChatConfig(
                     tabsEnabled = chatFlag("tabsEnabled", "chatTabsEnabled", chatDefaults.tabsEnabled),
@@ -150,6 +185,15 @@ data class TslModConfig(
                     ctrlClickCopy = chatFlag("ctrlClickCopy", "ctrlClickCopy", chatDefaults.ctrlClickCopy),
                 ),
             )
+        }
+
+        /** 每个字段独立回退：地址缺失、类型不对或不合法时用默认官网；开关缺失或不是布尔值时默认开。 */
+        private fun readCommunity(obj: JsonObject?, defaults: CommunityConfig): CommunityConfig {
+            if (obj == null) return defaults
+            val baseUrl = (obj["baseUrl"] as? JsonPrimitive)?.takeIf { it.isString }?.asString
+                ?.let(CommunityConfig::normalizeBaseUrl) ?: defaults.baseUrl
+            val openLinks = (obj["openLinksInGame"] as? JsonPrimitive)?.takeIf { it.isBoolean }?.asBoolean ?: defaults.openLinksInGame
+            return CommunityConfig(baseUrl, openLinks)
         }
 
         /** 每个字段独立回退默认值：缺失、类型错误或越界都不影响其他字段。 */

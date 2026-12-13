@@ -3,11 +3,14 @@ package cn.zenoxs.tslmod.client
 import cn.zenoxs.tslmod.TslModConfig
 import cn.zenoxs.tslmod.client.beacon.BeaconModule
 import cn.zenoxs.tslmod.client.chat.ChatModule
+import cn.zenoxs.tslmod.client.community.CommunityModule
 import cn.zenoxs.tslmod.client.xaero.XaeroSyncModule
 import java.io.IOException
 import java.nio.file.Path
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.client.KeyMapping
+import net.minecraft.resources.Identifier
 import org.slf4j.LoggerFactory
 
 object TslModClient : ClientModInitializer {
@@ -16,10 +19,14 @@ object TslModClient : ClientModInitializer {
         ChatModule,
         BeaconModule,
         XaeroSyncModule,
+        CommunityModule,
     )
 
     var config = TslModConfig()
         private set
+
+    /** 各模块快捷键共用的「TSL」分类；只能注册一次，首次使用时注册。 */
+    val keyCategory: KeyMapping.Category by lazy { KeyMapping.Category.register(Identifier.parse("tslmod:tsl")) }
 
     private val file get() = FabricLoader.getInstance().configDir.resolve("tslmod.json")
 

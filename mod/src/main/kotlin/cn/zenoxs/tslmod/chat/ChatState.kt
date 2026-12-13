@@ -21,8 +21,20 @@ class ChatState {
     private val pmUnread = mutableMapOf<String?, Int>() // null is a legacy PM with no peer metadata.
 
     private val mentions = mutableMapOf<String, Int>()
-    fun mentionCount(id: String): Int = mentions[id] ?: 0
-    val totalMentions: Int get() = mentions.values.sum()
+    // Only these two views share message IDs. Keep their mention sets bounded by the visible rows.
+    private val publicMentions = mapOf("global" to mutableSetOf<String>(), "local" to mutableSetOf<String>())
+    private fun counterpart(id: String) = when (id) {
+        "global" -> "local"
+        "local" -> "global"
+        else -> null
+    }
+
+    fun mentionCount(id: String): Int = publicMentions[id]?.size ?: mentions[id] ?: 0
+    val totalMentions: Int get() {
+        val global = publicMentions.getValue("global")
+        val local = publicMentions.getValue("local")
+        return mentions.values.sum() + global.size + local.count { it !in global }
+    }
 
     private var roster: Map<String, String>? = null
     private var pendingRoster: MutableMap<String, String>? = null
@@ -89,6 +101,7 @@ class ChatState {
         visible.keys.retainAll(allowed)
         if ("pm" !in allowed) pmBuckets.clear()
         mentions.keys.removeIf { batch.rows[it]?.muted != false }
+        publicMentions.forEach { (id, ids) -> if (batch.rows[id]?.muted != false) ids.clear() }
         pendingHistory.keys.removeIf { batch.rows[it]?.muted != false }
         if (hadPm && "pm" !in allowed) { peers.clear(); contacts = emptyList(); pmUnread.clear(); clearRoster() }
         if (selected != "all" && selected.substringBefore(':') !in allowed) selected = "all" // Fallback is not an explicit read of other channels.
@@ -97,15 +110,25 @@ class ChatState {
     private fun acceptLive(id: String, line: ChatLine, browsing: Boolean, self: String?, plainText: (ChatLine) -> String?) {
         val peerKey = if (id == "pm") line.pmPeer?.lowercase() else null
         val buffer = if (id == "pm") pmBuckets[peerKey] else visible[id]
+        val other = counterpart(id)
+        val mirror = other?.let { visible[it]?.get(line.messageId) }
+        val viewing = browsing && matches(selected, id, line)
         val previous = buffer?.get(line.messageId)
+        if (viewing && selected != "all" && other != null) {
+            markRead(id, line.messageId)
+            markRead(other, line.messageId)
+        }
         if (previous != null) {
             // A history row can race ahead of its live echo. Keep it through later refreshes.
             if (!previous.live) buffer[line.messageId] = previous.copy(line = line, live = true)
             return
         }
-        if (id != "pm" && (!browsing || !matches(selected, id, line)) && self != null && !self.equals(line.senderName, true) &&
-            plainText(line)?.let { ChatMentions.contains(it, self) } == true) mentions.merge(id, 1, Int::plus)
-        val unread = !browsing || selected == "all" || !matches(selected, id, line)
+        // 综合浏览保留频道红点，但不产生 @ 提醒。已读的公屏副本也不重新提醒。
+        val unread = (!viewing || selected == "all") && mirror?.unread != false
+        if (id != "pm" && unread && !viewing && self != null && !self.equals(line.senderName, true) &&
+            plainText(line)?.let { ChatMentions.contains(it, self) } == true) {
+            publicMentions[id]?.add(line.messageId) ?: mentions.merge(id, 1, Int::plus)
+        }
         val target = if (id == "pm") {
             line.pmPeer?.let { remember(it, line.timestamp) }
             if (unread) pmUnread.merge(peerKey, 1, Int::plus)
@@ -114,7 +137,11 @@ class ChatState {
             visible.getOrPut(id) { linkedMapOf() }
         }
         target[line.messageId] = Entry(line, live = true, unread = id != "pm" && unread)
-        if (target.size > LIMIT) target.remove(target.values.minBy { it.line.timestamp }.line.messageId)
+        if (target.size > LIMIT) {
+            val oldest = target.values.minBy { it.line.timestamp }.line.messageId
+            target.remove(oldest)
+            publicMentions[id]?.remove(oldest)
+        }
     }
 
     /** 刷新指定私聊对象的缓存桶至队尾（最近活跃），超出桶上限时淘汰最久不活跃的非当前查看桶。 */
@@ -177,13 +204,14 @@ class ChatState {
         visible[p.channel]?.forEach { (id, entry) -> if (entry.live) merged[id] = entry }
         visible[p.channel] = merged.values.sortedBy { it.line.timestamp }.takeLast(LIMIT)
             .associateByTo(linkedMapOf()) { it.line.messageId }
+        publicMentions[p.channel]?.retainAll(visible.getValue(p.channel).keys)
     }
 
     private fun matches(view: String, channel: String, line: ChatLine) = view == "all" || view == channel ||
         (channel == "pm" && view.startsWith("pm:") && line.pmPeer?.equals(view.substringAfter(':'), ignoreCase = true) == true)
 
     private fun entries(id: String): Sequence<Entry> = when {
-        id == "all" -> visible.values.asSequence().flatMap { it.values.asSequence() } +
+        id == "all" -> visible.values.asSequence().flatMap { it.values.asSequence() }.distinctBy { it.line.messageId } +
             pmBuckets.values.asSequence().flatMap { it.values.asSequence() }
         id == "pm" -> pmBuckets.values.asSequence().flatMap { it.values.asSequence() }
         id.startsWith("pm:") -> pmBuckets[id.substringAfter(':').lowercase()]?.values?.asSequence() ?: emptySequence()
@@ -201,12 +229,24 @@ class ChatState {
         else -> visible[id]?.values?.count { it.unread } ?: 0
     }
 
+    private fun markRead(channel: String, messageId: String) {
+        visible[channel]?.get(messageId)?.unread = false
+        publicMentions[channel]?.remove(messageId)
+    }
+
     fun markSelectedRead() {
-        if (selected == "all") mentions.clear() else mentions.remove(selected)
+        if (selected == "all") clearMentions() else mentions.remove(selected)
         when {
             selected == "pm" -> pmUnread.clear()
             selected.startsWith("pm:") -> pmUnread.remove(selected.substringAfter(':').lowercase())
-            selected != "all" -> entries(selected).forEach { it.unread = false }
+            selected != "all" -> {
+                val rows = visible[selected] ?: return
+                val other = counterpart(selected)
+                for (messageId in rows.keys) {
+                    markRead(selected, messageId)
+                    if (other != null) markRead(other, messageId)
+                }
+            }
         }
     }
 
@@ -225,8 +265,13 @@ class ChatState {
         markSelectedRead()
     }
 
+    private fun clearMentions() {
+        mentions.clear()
+        publicMentions.values.forEach { it.clear() }
+    }
+
     fun awaitSnapshot() {
-        ready = false; pendingSwitch = null; clearRoster(); mentions.clear()
+        ready = false; pendingSwitch = null; clearRoster(); clearMentions()
         discardPartial()
     }
 

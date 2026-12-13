@@ -10,8 +10,11 @@ enum class ImageFormat(val mime: String, val ext: String) {
     WEBP("image/webp", "webp"),
 }
 
-/** 发动态里选中的一张本地图：原图原样上传，客户端不重编码。 */
-data class PickedImage(val path: Path, val format: ImageFormat, val size: Long)
+/**
+ * 发动态里选中的一张本地图：原图原样上传，客户端不重编码。
+ * [modified] 与 [size] 一起进入 requestId 指纹：同一路径换了内容（大小相同）也会换新编号。
+ */
+data class PickedImage(val path: Path, val format: ImageFormat, val size: Long, val modified: Long = 0)
 
 /**
  * 发动态的本地图片校验：格式按文件头判断（不看扩展名），数量 ≤ 9，单张 ≤ 30MB，
@@ -45,11 +48,13 @@ object CommunityImages {
     /** 读文件头与大小，只做单张校验。读不了或不是支持的格式都算格式不支持。 */
     fun inspect(path: Path): Check {
         val size: Long
+        val modified: Long
         val header = ByteArray(16)
         val read: Int
         try {
             if (!Files.isRegularFile(path)) return Check.Rejected(UiText.key(CommunityText.IMAGE_UNSUPPORTED))
             size = Files.size(path)
+            modified = Files.getLastModifiedTime(path).toMillis()
             read = Files.newInputStream(path).use { it.readNBytes(header, 0, header.size) }
         } catch (_: IOException) {
             return Check.Rejected(UiText.key(CommunityText.IMAGE_UNSUPPORTED))
@@ -58,7 +63,7 @@ object CommunityImages {
         }
         val format = detect(header.copyOf(read)) ?: return Check.Rejected(UiText.key(CommunityText.IMAGE_UNSUPPORTED))
         if (size > MAX_IMAGE_BYTES) return Check.Rejected(UiText.key(CommunityText.IMAGE_TOO_LARGE))
-        return Check.Ok(PickedImage(path, format, size))
+        return Check.Ok(PickedImage(path, format, size, modified))
     }
 
     /**

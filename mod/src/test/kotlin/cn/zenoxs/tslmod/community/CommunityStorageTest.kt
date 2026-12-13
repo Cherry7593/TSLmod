@@ -63,6 +63,9 @@ class CommunityStorageTest {
         val local = TokenStore.fileNameFor("http://127.0.0.1:5002", official)
         assertTrue(local.matches(Regex("community-token-[0-9a-f]{12}")), local)
         assertTrue(local != TokenStore.fileNameFor("http://localhost:5002", official))
+        // 只规范化 scheme 与主机名，路径大小写不同就是不同站点
+        assertEquals(TokenStore.fileNameFor("HTTP://LOCALHOST:5002/App", official), TokenStore.fileNameFor("http://localhost:5002/App/", official))
+        assertTrue(TokenStore.fileNameFor("http://localhost:5002/App", official) != TokenStore.fileNameFor("http://localhost:5002/app", official))
         TokenStore(dir.resolve(official.length.toString()).resolve("community-token")).write(token)
         assertNull(TokenStore(dir.resolve(official.length.toString()).resolve(local)).read())
     }
@@ -96,9 +99,21 @@ class CommunityStorageTest {
         assertEquals(fresh, session.token)
         assertEquals(fresh, store.read())
 
+        assertEquals(0, session.expiryCount, "没清掉当前令牌的 401 不算失效事件")
+        val gen = session.generation
         session.onUnauthorized(fresh)
         assertNull(session.token); assertNull(session.me)
         assertTrue(session.expired)
+        assertEquals(1, session.expiryCount)
+        session.onUnauthorized(fresh)
+        assertEquals(1, session.expiryCount, "同一令牌的重复 401 只算一次")
+        // 旧会话迟到的 /me 不写回新登录
+        session.signIn(token, Author("9", "新号", null, null))
+        session.updateMe(gen, Me(Author("1", "喵喵", null, null), true))
+        assertEquals("9", session.me!!.user.id)
+        session.updateMe(session.generation, Me(Author("9", "新号", null, null), true))
+        assertTrue(session.me!!.canPublish)
+        session.onUnauthorized(token)
         assertFalse(Files.exists(tokenFile))
         assertFalse(CommunitySession(store, io = direct).loggedIn)
     }

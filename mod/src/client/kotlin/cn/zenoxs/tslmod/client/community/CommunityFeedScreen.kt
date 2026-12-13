@@ -43,9 +43,10 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
     // ---- 数据 ------------------------------------------------------------------------------------
 
     private fun loadMe() {
+        val gen = session.generation
         call(api.me()) { result ->
             when (result) {
-                is ApiResult.Ok -> session.me = result.data
+                is ApiResult.Ok -> session.updateMe(gen, result.data)
                 else -> fail(result)
             }
         }
@@ -89,6 +90,7 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
     }
 
     override fun onSignedOut() {
+        CommunityComposeScreen.discardDraft()
         posts.clear()
         accountMenu = false; confirmLogout = false; modal = false
         initialized = true
@@ -112,9 +114,11 @@ internal class CommunityFeedScreen(parent: Screen?) : CommunityScreen(parent) {
         if (loggingOut) return
         loggingOut = true
         confirmLogout = false; modal = false
-        call(session.logout(api)) {
+        call(session.logout(api)) { removed ->
             loggingOut = false
             onSignedOut()
+            // 本地令牌文件没删掉：重启后会读回来，必须告诉玩家
+            if (!removed) toast(UiText.key(CommunityText.ERROR_GENERIC), WARN)
         }
     }
 

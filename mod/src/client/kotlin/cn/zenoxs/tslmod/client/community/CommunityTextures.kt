@@ -74,9 +74,12 @@ internal object CommunityTextures {
         entries[url] = Entry.Loading
         val gen = generation
         cancels[url] = downloads.submit {
+            // 已离开社区的排队任务不再发请求；登记后再复查一次代次，和 releaseAll 的扫描互不漏掉
+            if (gen != generation) return@submit CompletableFuture.completedFuture(null)
             val future = CommunityClient.api.image(url)
             inflight[url] = future
             future.whenComplete { _, _ -> inflight.remove(url, future) }
+            if (gen != generation) future.cancel(true)
             future.thenApplyAsync({ result -> if (gen == generation) decodeRemote(result) else null }, localIo)
                 .whenComplete { image, _ -> deliver(url, gen, image) }
             future

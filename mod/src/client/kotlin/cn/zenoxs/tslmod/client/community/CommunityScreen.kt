@@ -215,6 +215,10 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
     /** 失败的统一处理：401 回到首页的未登录状态并提示；其余直接提示。 */
     protected fun fail(result: ApiResult<*>) {
         if (result is ApiResult.Failure && result.unauthorized) {
+            // 同一次失效只处理一次；旧令牌迟到的 401（令牌没被清，或已经处理过）不再收起新界面
+            val session = CommunityClient.session
+            if (session.loggedIn || session.expiryCount == handledExpiry) return
+            handledExpiry = session.expiryCount
             val root = root()
             // 可能是后台的父页请求先收到 401：从当前显示的那一页收起整条子页链
             val shown = CommunityMc.screen() as? CommunityScreen
@@ -264,10 +268,10 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
     /** 自绘按钮；返回按钮宽度。 */
     protected fun button(
         g: CommunityGfx, x: Int, y: Int, label: String, mx: Int, my: Int,
-        style: Style = Style.NORMAL, w: Int = buttonWidth(label), h: Int = BUTTON_H, action: () -> Unit,
+        style: Style = Style.NORMAL, w: Int = buttonWidth(label), h: Int = BUTTON_H, clip: Box? = null, action: () -> Unit,
     ): Int {
         val enabled = style != Style.DISABLED
-        val hovered = enabled && mx >= x && my >= y && mx < x + w && my < y + h
+        val hovered = enabled && mx >= x && my >= y && mx < x + w && my < y + h && (clip == null || clip.contains(mx, my))
         val (bg, edge, fg) = when (style) {
             Style.NORMAL -> Triple(if (hovered) 0xFF3A3A3F.toInt() else 0xFF26262B.toInt(), 0x40FFFFFF, TEXT)
             Style.PRIMARY -> Triple(if (hovered) 0xFFFFDD88.toInt() else ACCENT, 0, 0xFF1B1B1F.toInt())
@@ -278,7 +282,7 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
         if (edge != 0) g.border(x, y, x + w, y + h, edge)
         val shown = ellipsize(label, w - 6)
         g.text(shown, x + (w - g.width(shown) + 1) / 2, y + (h - 8) / 2, fg)
-        if (enabled) clickable(x, y, w, h, action)
+        if (enabled) { if (clip != null) clickable(x, y, w, h, clip, action) else clickable(x, y, w, h, action) }
         return w
     }
 
@@ -384,10 +388,10 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
                 val text = ellipsize(CommunityMc.resolve(error), w - buttonWidth(label) - 12)
                 val sx = x + (w - g.width(text) - 8 - buttonWidth(label)) / 2
                 g.text(text, sx, by + 4, WARN)
-                if (buttonVisible) button(g, sx + g.width(text) + 8, by, label, mx, my) { list.clearError(); load(!list.loaded) }
+                if (buttonVisible) button(g, sx + g.width(text) + 8, by, label, mx, my, clip = clip) { list.clearError(); load(!list.loaded) }
             }
             list.loaded && list.items.isEmpty() -> centered(g, emptyText, x, y, w, FOOTER_H, DIM)
-            list.canLoadMore -> if (buttonVisible) button(g, x + (w - buttonWidth(label)) / 2, by, label, mx, my) { load(false) }
+            list.canLoadMore -> if (buttonVisible) button(g, x + (w - buttonWidth(label)) / 2, by, label, mx, my, clip = clip) { load(false) }
             list.exhausted && endText != null -> centered(g, endText, x, y, w, FOOTER_H, MUTED)
         }
     }
@@ -403,6 +407,8 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
 
     companion object {
         private val WIDTHS = HashMap<Int, Int>()
+        /** 已处理过的「登录已失效」事件编号（见 CommunitySession.expiryCount）。 */
+        private var handledExpiry = 0L
         const val LINE = 10
         const val BUTTON_H = 16
         const val GAP = 3

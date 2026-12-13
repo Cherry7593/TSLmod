@@ -81,6 +81,9 @@ class DeviceLoginTest {
         assertNotNull(login.pollDue())
         login.onPoll(gen, ApiResult.Ok(TokenPoll.SlowDown(90)))
         assertTrue(waiting().intervalMs >= 90_000)
+        // 超过十分钟的间隔也不缩短
+        login.onPoll(gen, ApiResult.Ok(TokenPoll.Pending(900)))
+        assertEquals(900_000, waiting().intervalMs)
     }
 
     @Test

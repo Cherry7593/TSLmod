@@ -44,6 +44,20 @@ class CommunityImagesTest {
     }
 
     @Test
+    fun `same path and size with new content yields a different fingerprint`() {
+        val path = file("shot.png", png, 100)
+        Files.setLastModifiedTime(path, FileTime.fromMillis(1_000_000))
+        val before = (CommunityImages.inspect(path) as CommunityImages.Check.Ok).image
+        Files.setLastModifiedTime(path, FileTime.fromMillis(2_000_000))
+        val after = (CommunityImages.inspect(path) as CommunityImages.Check.Ok).image
+        assertEquals(before.size, after.size)
+        assertTrue(before != after, "requestId 指纹必须区分")
+        var n = 0
+        val key = SubmitKey { "p-generated${++n}" }
+        assertTrue(key.idFor("x" to listOf(before)) != key.idFor("x" to listOf(after)))
+    }
+
+    @Test
     fun `single image size limit is 30MB`() {
         val exact = file("exact.png", png, CommunityImages.MAX_IMAGE_BYTES)
         assertTrue(CommunityImages.inspect(exact) is CommunityImages.Check.Ok)

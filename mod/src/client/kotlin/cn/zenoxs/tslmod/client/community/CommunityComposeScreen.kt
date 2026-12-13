@@ -6,7 +6,6 @@ import cn.zenoxs.tslmod.community.CommunityText
 import cn.zenoxs.tslmod.community.ImageFormat
 import cn.zenoxs.tslmod.community.PickedImage
 import cn.zenoxs.tslmod.community.RequestIds
-import cn.zenoxs.tslmod.community.Secret
 import cn.zenoxs.tslmod.community.SubmitKey
 import cn.zenoxs.tslmod.community.UiText
 import java.nio.file.Path
@@ -26,7 +25,9 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
     private var content by draft::content
     private var images by draft::images
     private val submitKey get() = draft.submitKey
+    // 发布期间锁住正文：上传的是按下「发布」那一刻的快照，之后再写的字不会在成功后被清掉
     private var publishing = false
+        set(value) { field = value; if (::editor.isInitialized) editor.active = !value }
     private var shots: List<Path>? = null
     private lateinit var editor: MultiLineEditBox
 
@@ -61,6 +62,7 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
         editor.setCharacterLimit(CommunityImages.MAX_CONTENT_CHARS)
         editor.value = content
         editor.setValueListener { content = it }
+        editor.active = !publishing
         addRenderableWidget(editor)
         setInitialFocus(editor)
     }
@@ -98,7 +100,8 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
         val current = checked.map { (it as CommunityImages.Check.Ok).image }
         CommunityImages.validateDraft(content, current)?.let { toast(it, WARN); return }
         images = current
-        val requestId = submitKey.idFor(content to current.map { it.path to it.size })
+        // 指纹含每张图的路径、大小与修改时间：同一路径换了内容也换新编号
+        val requestId = submitKey.idFor(content to current)
         publishing = true
         call(CommunityClient.api.publish(content, current, requestId)) { result ->
             publishing = false
@@ -211,8 +214,8 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
         }
     }
 
-    /** 发动态草稿：绑定到当时的登录令牌，换了账号（或退出）就作废。 */
-    private class Draft(val owner: Secret?) {
+    /** 发动态草稿：绑定到当时的会话代次，退出、失效或重新登录（哪怕同一令牌）后作废。 */
+    private class Draft(val owner: Long) {
         var content = ""
         var images: List<PickedImage> = emptyList()
         val submitKey = SubmitKey { RequestIds.generate("p") }
@@ -221,11 +224,16 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
             private var saved: Draft? = null
 
             fun current(): Draft {
-                val owner = CommunityClient.session.token
+                val owner = CommunityClient.session.generation
                 return saved?.takeIf { it.owner == owner } ?: Draft(owner).also { saved = it }
             }
 
             fun clear() { saved = null }
         }
+    }
+
+    companion object {
+        /** 退出或登录失效时立即丢弃草稿（不等下次打开时再比对）。 */
+        fun discardDraft() = Draft.clear()
     }
 }

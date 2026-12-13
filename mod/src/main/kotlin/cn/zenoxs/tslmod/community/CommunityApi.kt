@@ -17,6 +17,7 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Flow
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -77,8 +78,9 @@ class CommunityApi(
     fun pollToken(deviceCode: Secret) =
         postJson("/auth/token", JsonObject().apply { addProperty("deviceCode", deviceCode.value) }, auth = false, parse = CommunityJson::tokenPoll)
 
-    fun logout(): CompletableFuture<ApiResult<Unit>> =
-        send("POST", "/auth/logout", HttpRequest.BodyPublishers.noBody(), null, auth = true, retries = 0, timeouts.request) { }
+    /** 显式指定要吊销的令牌，不读当前凭据：退出与并发重新登录交错时不会吊销到新令牌。 */
+    fun logout(token: Secret): CompletableFuture<ApiResult<Unit>> =
+        send("POST", "/auth/logout", HttpRequest.BodyPublishers.noBody(), null, auth = true, retries = 0, timeouts.request, token) { }
 
     // ---- 社区（Bearer） -------------------------------------------------------------------------
 
@@ -118,7 +120,7 @@ class CommunityApi(
         } catch (_: IOException) {
             return CompletableFuture.completedFuture(ApiResult.Failure(0, "local_file", null))
         }
-        return send("POST", "/posts", publisher, body.contentType, auth = true, retries = 1, timeouts.upload, CommunityJson::published)
+        return send("POST", "/posts", publisher, body.contentType, auth = true, retries = 1, timeouts.upload, parse = CommunityJson::published)
     }
 
     /** 图片代理（匿名）：只取 http(s) 地址，成功时返回 PNG 原始字节。 */
@@ -137,10 +139,10 @@ class CommunityApi(
     // ---- 内部 ---------------------------------------------------------------------------------
 
     private fun <T> get(path: String, parse: (JsonObject) -> T) =
-        send("GET", path, null, null, auth = true, retries = 0, timeouts.request, parse)
+        send("GET", path, null, null, auth = true, retries = 0, timeouts.request, parse = parse)
 
     private fun <T> postJson(path: String, body: JsonObject, auth: Boolean, retries: Int = 0, parse: (JsonObject) -> T) =
-        send("POST", path, HttpRequest.BodyPublishers.ofString(body.toString(), Charsets.UTF_8), "application/json", auth, retries, timeouts.request, parse)
+        send("POST", path, HttpRequest.BodyPublishers.ofString(body.toString(), Charsets.UTF_8), "application/json", auth, retries, timeouts.request, parse = parse)
 
     private fun <T> send(
         method: String,
@@ -150,9 +152,10 @@ class CommunityApi(
         auth: Boolean,
         retries: Int,
         timeout: Duration,
+        explicitToken: Secret? = null,
         parse: (JsonObject) -> T,
     ): CompletableFuture<ApiResult<T>> {
-        val token = if (auth) credentials() ?: return CompletableFuture.completedFuture(ApiResult.Failure(401, "unauthorized", null)) else null
+        val token = if (auth) explicitToken ?: credentials() ?: return CompletableFuture.completedFuture(ApiResult.Failure(401, "unauthorized", null)) else null
         val builder = HttpRequest.newBuilder(URI.create(api + path))
             .timeout(timeout)
             .header("User-Agent", userAgent)
@@ -189,10 +192,11 @@ class CommunityApi(
             if (result.isDone) { future.cancel(true); return }
             // JDK 的 request timeout 只管到响应头；正文卡住时由这里按同一时限中止整次交换
             val timedOut = AtomicBoolean(false)
-            CompletableFuture.delayedExecutor(timeout.toMillis(), TimeUnit.MILLISECONDS).execute {
+            val timer = TIMER.schedule({
                 if (!future.isDone) { timedOut.set(true); future.cancel(true) }
-            }
+            }, timeout.toMillis(), TimeUnit.MILLISECONDS)
             future.whenComplete { response, error ->
+                timer.cancel(false) // 交换已结束：撤销计时，不再持有响应
                 if (result.isDone) return@whenComplete
                 if (error != null) {
                     val cause = unwrap(error)
@@ -272,6 +276,12 @@ class CommunityApi(
         private const val MAX_JSON_BYTES = 4L * 1024 * 1024
         private const val MAX_IMAGE_BYTES = 16L * 1024 * 1024
         private val ID = Regex("^[0-9]{1,20}$")
+
+        /** 整次交换的截止计时；撤销的任务立即移出队列。 */
+        private val TIMER: ScheduledThreadPoolExecutor by lazy {
+            ScheduledThreadPoolExecutor(1) { r -> Thread(r, "TSLmod-community-timeout").apply { isDaemon = true } }
+                .apply { removeOnCancelPolicy = true }
+        }
 
         private val DEFAULT_EXECUTOR: Executor by lazy {
             val counter = AtomicInteger()

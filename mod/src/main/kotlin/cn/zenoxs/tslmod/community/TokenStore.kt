@@ -1,6 +1,8 @@
 package cn.zenoxs.tslmod.community
 
 import java.io.IOException
+import java.net.URI
+import java.net.URISyntaxException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -47,6 +49,8 @@ class TokenStore(val file: Path) {
         }
     }
 
+    fun exists(): Boolean = Files.exists(file)
+
     /** 删除本地令牌；返回删除前是否存在。 */
     @Throws(IOException::class)
     fun delete(): Boolean = Files.deleteIfExists(file)
@@ -59,10 +63,20 @@ class TokenStore(val file: Path) {
          * 改了 `baseUrl` 不会把官网令牌发给别的站点。
          */
         fun fileNameFor(baseUrl: String, defaultBaseUrl: String): String {
-            val origin = baseUrl.trimEnd('/').lowercase()
-            if (origin == defaultBaseUrl.trimEnd('/').lowercase()) return DEFAULT_FILE
+            val origin = canonical(baseUrl)
+            if (origin == canonical(defaultBaseUrl)) return DEFAULT_FILE
             val digest = MessageDigest.getInstance("SHA-256").digest(origin.toByteArray(Charsets.UTF_8))
             return DEFAULT_FILE + "-" + digest.take(6).joinToString("") { "%02x".format(it) }
+        }
+
+        /** 只把 scheme 与主机名转小写，路径大小写保留（同主机不同大小写的路径可能是不同应用）。 */
+        private fun canonical(url: String): String {
+            val text = url.trim().trimEnd('/')
+            val uri = try { URI(text) } catch (_: URISyntaxException) { return text }
+            val scheme = uri.scheme?.lowercase() ?: return text
+            val host = uri.host?.lowercase() ?: return text
+            val port = if (uri.port >= 0) ":${uri.port}" else ""
+            return "$scheme://$host$port${uri.rawPath.orEmpty()}"
         }
 
         /** 契约 2.4：`tslmod_` 加 base64url；服务端只接受总长 ≤ 128。 */

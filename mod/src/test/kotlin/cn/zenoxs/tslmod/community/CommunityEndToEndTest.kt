@@ -318,6 +318,39 @@ class CommunityEndToEndTest {
     }
 
     @Test
+    fun `logout revokes the token it started with and never touches a newer login`() {
+        routes["POST /api/mod/v1/auth/logout"] = { json(200, """{"success":true,"data":{"revoked":true}}""", delayMs = 600) }
+        val store = TokenStore(dir.resolve("t"))
+        val session = CommunitySession(store, log, direct)
+        val tokenA = Secret(token)
+        val tokenB = Secret("tslmod_" + "B".repeat(43))
+        session.signIn(tokenA, Author("1", "a", null, null))
+        val api = api(session)
+        val pending = session.logout(api)
+        Thread.sleep(150)
+        session.signIn(tokenB, Author("2", "b", null, null)) // 退出请求还在途时换号登录
+        assertTrue(pending.get(10, TimeUnit.SECONDS))
+        assertEquals(tokenB, session.token, "新登录不受旧的退出影响")
+        assertEquals(tokenB.value, Files.readString(store.file))
+        assertFalse(session.expired)
+        assertEquals("Bearer ${tokenA.value}", requests.single { it.path.endsWith("/auth/logout") }.authorization, "吊销的是发起退出时的令牌")
+    }
+
+    @Test
+    fun `logout reports when the local token file could not be removed`() {
+        routes["POST /api/mod/v1/auth/logout"] = { json(200, """{"success":true,"data":{"revoked":true}}""") }
+        val store = TokenStore(dir.resolve("t"))
+        val session = CommunitySession(store, log, direct)
+        session.signIn(Secret(token), Author("1", "a", null, null))
+        // 把令牌文件换成删不掉的非空目录，模拟本地删除失败
+        Files.delete(store.file)
+        Files.createDirectories(store.file.resolve("x"))
+        assertFalse(session.logout(api(session)).get(10, TimeUnit.SECONDS))
+        assertNull(session.token)
+        assertTrue(logs.any { it.contains("无法删除本地社区令牌") })
+    }
+
+    @Test
     fun `closing the screen during logout still clears the local token`() {
         routes["POST /api/mod/v1/auth/logout"] = { json(200, """{"success":true,"data":{"revoked":true}}""", delayMs = 800) }
         val store = TokenStore(dir.resolve("t"))

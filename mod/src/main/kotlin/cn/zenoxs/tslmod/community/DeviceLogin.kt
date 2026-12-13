@@ -112,11 +112,10 @@ class DeviceLogin(private val clock: () -> Long = System::currentTimeMillis) {
     companion object {
         const val SLOW_DOWN_STEP_MS = 5_000L
         private const val MIN_INTERVAL_MS = 1_000L
-        /** 自己放慢时的上限；服务端要求的间隔再长也照办（只防离谱值）。 */
+        /** 自己放慢时的上限；服务端要求的间隔再长也照办（超过有效期就等本地过期，不会提前轮询）。 */
         private const val MAX_SLOW_MS = 60_000L
-        private const val MAX_SERVER_MS = 600_000L
 
-        private fun seconds(interval: Int) = (interval * 1000L).coerceIn(MIN_INTERVAL_MS, MAX_SERVER_MS)
+        private fun seconds(interval: Int) = (interval * 1000L).coerceAtLeast(MIN_INTERVAL_MS)
 
         private fun slower(currentMs: Long, serverInterval: Int): Long {
             val base = maxOf(currentMs, seconds(serverInterval))

@@ -17,7 +17,9 @@ class CommunityLinksTest {
         assertEquals("88", CommunityLinks.postId("https://zenoxs.cn/community/88?from=game", official), "忽略查询串")
         assertEquals("88", CommunityLinks.postId("https://zenoxs.cn/community/88#comments", official), "忽略锚点")
         assertEquals("88", CommunityLinks.postId("https://zenoxs.cn/community/88/?a=1#b", official))
-        assertEquals("12345678901234567890", CommunityLinks.postId("https://zenoxs.cn/community/12345678901234567890", official), "20 位以内")
+        assertEquals("12345678901234567890", CommunityLinks.postId("https://zenoxs.cn/community/12345678901234567890", official))
+        val long = "9".repeat(40)
+        assertEquals(long, CommunityLinks.postId("https://zenoxs.cn/community/$long", official), "超长数字也算帖子链接，由详情页报不存在")
         assertEquals("88", CommunityLinks.postId("https://zenoxs.cn/community/88", "https://zenoxs.cn/"), "baseUrl 带结尾斜杠")
     }
 
@@ -34,7 +36,6 @@ class CommunityLinksTest {
             "https://zenoxs.cn/community/-1",
             "https://zenoxs.cn/community/88//",
             "https://zenoxs.cn/community/%38%38",
-            "https://zenoxs.cn/community/123456789012345678901",
             "https://zenoxs.cn/Community/88",
             "https://zenoxs.cn//community/88",
             "https://zenoxs.cn/x/community/88",

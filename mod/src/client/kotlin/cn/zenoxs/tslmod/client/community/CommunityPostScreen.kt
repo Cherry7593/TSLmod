@@ -33,6 +33,8 @@ internal class CommunityPostScreen(
     /** 是否已有可显示的帖子内容（首页卡片带来的，或详情接口已返回）。 */
     private var loaded = feed != null
     private var loadError: UiText? = null
+    /** 错误页排版缓存（按文案与宽度），不在每帧对整段消息换行。 */
+    private var errorLines: Pair<Pair<UiText, Int>, List<String>>? = null
     private val api get() = CommunityClient.api
     private val comments = PagedList<Comment> { it.id }
     private val submitKey = SubmitKey { RequestIds.generate("c") }
@@ -90,6 +92,8 @@ internal class CommunityPostScreen(
                     post = result.data.copy(pinned = post.pinned)
                     loaded = true; loadError = null; rowsKey = null
                     input.visible = true
+                    // 占位时按动态设的 500 字上限，拿到真实帖型（长帖一级回复 5000 字）后重设
+                    input.setMaxLength(maxLength())
                     syncFeed()
                     if (first) loadComments(reset = true)
                 }
@@ -257,17 +261,31 @@ internal class CommunityPostScreen(
     private fun drawPending(g: CommunityGfx, p: Box, mx: Int, my: Int) {
         val error = loadError
         if (error == null) { centered(g, tr(CommunityText.LOADING), p.x, p.y + 28, p.w, p.h - 34, DIM); return }
-        val lines = wrap(CommunityMc.resolve(error), p.w - 32).take(4)
+        val lines = errorLines(error, p.w - 32)
         val label = tr(CommunityText.OPEN_IN_BROWSER)
         var y = p.y + 28 + max(8, (p.h - 34 - lines.size * LINE - 10 - BUTTON_H) / 2)
         for (line in lines) { g.text(line, p.x + (p.w - g.width(line)) / 2, y, WARN); y += LINE }
         val url = sourceUrl ?: "${CommunityClient.baseUrl}/community/${post.id}"
-        button(g, p.x + (p.w - buttonWidth(label)) / 2, y + 10, label, mx, my) { openInBrowser(url) }
+        val bw = min(buttonWidth(label), p.w - 16)
+        button(g, p.x + (p.w - bw) / 2, y + 10, label, mx, my, w = bw) { openInBrowser(url) }
+    }
+
+    /** 最多四行；只截取开头一段去换行（接口消息可能很长），截断时末行加省略号。 */
+    private fun errorLines(error: UiText, width: Int): List<String> {
+        errorLines?.let { (key, lines) -> if (key == error to width) return lines }
+        val all = wrap(CommunityMc.resolve(error).take(MAX_ERROR_CHARS), width)
+        val lines = if (all.size <= MAX_ERROR_LINES) all else all.take(MAX_ERROR_LINES - 1) + ellipsize(all[MAX_ERROR_LINES - 1] + "…", width)
+        errorLines = (error to width) to lines
+        return lines
     }
 
     override fun onSignedOut() {
         // 从聊天链接直接打开、令牌已失效：换成登录页，登录后回到这条帖子
-        if (feed == null) replaceWith(CommunityLoginScreen(parentScreen) { standalone(parentScreen, post.id, sourceUrl) })
+        if (feed == null) {
+            val login = CommunityLoginScreen(parentScreen) { standalone(parentScreen, post.id, sourceUrl) }
+            login.toast(UiText.key(CommunityText.ERROR_UNAUTHORIZED), WARN) // 让玩家在登录页上看到换页原因
+            replaceWith(login)
+        }
     }
 
     private fun drawRow(g: CommunityGfx, row: Row, area: Box, y: Int, mx: Int, my: Int, now: Long) {
@@ -357,6 +375,8 @@ internal class CommunityPostScreen(
         )
 
         private const val AVATAR = 16
+        private const val MAX_ERROR_LINES = 4
+        private const val MAX_ERROR_CHARS = 400
         private const val COMMENT_AVATAR = 12
         private const val INDENT = 16
     }

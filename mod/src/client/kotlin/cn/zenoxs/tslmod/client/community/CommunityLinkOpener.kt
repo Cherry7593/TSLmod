@@ -34,11 +34,12 @@ object CommunityLinkOpener {
 
     /** 走原版打开网址流程（确认框 / 系统浏览器），本次不拦截。 */
     internal fun <T> passThrough(action: () -> T): T {
+        val previous = bypass
         bypass = true
         try {
             return action()
         } finally {
-            bypass = false
+            bypass = previous
         }
     }
 }

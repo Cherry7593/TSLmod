@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test
 import org.objectweb.asm.AnnotationVisitor
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.spongepowered.asm.mixin.Mixin
@@ -45,6 +46,25 @@ class CommunityLinkMixinTest {
         assertTrue(inject.cancellable)
         assertTrue(Modifier.isStatic(handler.modifiers), "目标是静态方法，处理器也必须是静态")
         assertEquals(listOf(Minecraft::class.java, Screen::class.java, URI::class.java, CallbackInfoReturnable::class.java), handler.parameterTypes.toList())
+    }
+
+    @Test
+    fun `handler hands the click to the opener and cancels vanilla only when it took over`() {
+        val calls = ArrayList<String>()
+        val bytes = ScreenClickUrlMixin::class.java.getResourceAsStream("ScreenClickUrlMixin.class")!!.use { it.readAllBytes() }
+        ClassReader(bytes).accept(object : ClassVisitor(Opcodes.ASM9) {
+            override fun visitMethod(access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<out String>?): MethodVisitor? =
+                if (!name.startsWith("tslmod$")) null else object : MethodVisitor(Opcodes.ASM9) {
+                    override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
+                        calls += "${owner.substringAfterLast('/')}.$name"
+                    }
+                    override fun visitJumpInsn(opcode: Int, label: org.objectweb.asm.Label) {
+                        calls += "jump"
+                    }
+                }
+        }, 0)
+        // 先问 tryOpen，条件跳转，再 setReturnValue（只有接管时才取消原版）
+        assertEquals(listOf("CommunityLinkOpener.tryOpen", "jump", "CallbackInfoReturnable.setReturnValue"), calls.filter { it != "Boolean.valueOf" })
     }
 
     /** `@Mixin` 是 CLASS 保留（运行时反射读不到），直接从类文件读它的 value。 */

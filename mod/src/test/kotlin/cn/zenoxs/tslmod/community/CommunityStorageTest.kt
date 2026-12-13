@@ -23,6 +23,7 @@ class CommunityStorageTest {
     lateinit var dir: Path
 
     private val token = Secret("tslmod_" + "A".repeat(43))
+    private val direct = java.util.concurrent.Executor { it.run() }
     private val tokenFile get() = dir.resolve("tslmod/community-token")
     private val configFile get() = dir.resolve("tslmod.json")
 
@@ -55,6 +56,18 @@ class CommunityStorageTest {
     }
 
     @Test
+    fun `tokens are kept per site so changing baseUrl never sends the official token elsewhere`() {
+        val official = CommunityConfig.DEFAULT_BASE_URL
+        assertEquals("community-token", TokenStore.fileNameFor(official, official))
+        assertEquals("community-token", TokenStore.fileNameFor("https://ZENOXS.cn/", official))
+        val local = TokenStore.fileNameFor("http://127.0.0.1:5002", official)
+        assertTrue(local.matches(Regex("community-token-[0-9a-f]{12}")), local)
+        assertTrue(local != TokenStore.fileNameFor("http://localhost:5002", official))
+        TokenStore(dir.resolve(official.length.toString()).resolve("community-token")).write(token)
+        assertNull(TokenStore(dir.resolve(official.length.toString()).resolve(local)).read())
+    }
+
+    @Test
     fun `malformed token files are ignored without being rewritten`() {
         Files.createDirectories(tokenFile.parent)
         for (bad in listOf("", "not-a-token", "Bearer tslmod_abc", "tslmod_short", "tslmod_" + "x".repeat(200), "tslmod_has space here")) {
@@ -71,7 +84,7 @@ class CommunityStorageTest {
     fun `401 clears only the token that was used`() {
         val store = TokenStore(tokenFile)
         store.write(token)
-        val session = CommunitySession(store)
+        val session = CommunitySession(store, io = direct)
         assertTrue(session.loggedIn)
         session.me = Me(Author("1", "喵喵", null, null), true)
 
@@ -87,7 +100,7 @@ class CommunityStorageTest {
         assertNull(session.token); assertNull(session.me)
         assertTrue(session.expired)
         assertFalse(Files.exists(tokenFile))
-        assertFalse(CommunitySession(store).loggedIn)
+        assertFalse(CommunitySession(store, io = direct).loggedIn)
     }
 
     @Test
@@ -119,6 +132,12 @@ class CommunityStorageTest {
         assertEquals("https://zenoxs.cn", read("\"zenoxs.cn\""))
         assertEquals("https://zenoxs.cn", read("\"https://zenoxs.cn/?a=1\""))
         assertEquals("https://zenoxs.cn", read("\"https://user@zenoxs.cn\""))
+        // 明文 http 只允许本机回环
+        assertEquals("https://zenoxs.cn", read("\"http://zenoxs.cn\""))
+        assertEquals("https://zenoxs.cn", read("\"http://192.168.1.2:5002\""))
+        assertEquals("http://localhost:5002", read("\"http://localhost:5002/\""))
+        assertEquals("http://127.0.0.1:5002", read("\"http://127.0.0.1:5002\""))
+        assertEquals("http://[::1]:5002", read("\"http://[::1]:5002\""))
         assertEquals("https://preview.zenoxs.cn", read("\" https://preview.zenoxs.cn/ \""))
     }
 

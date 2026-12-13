@@ -62,7 +62,8 @@ object CommunityJson {
     fun tokenPoll(data: JsonObject): TokenPoll = when (val status = str(data, "status")) {
         "pending" -> TokenPoll.Pending(int(data, "interval", 5))
         "slow_down" -> TokenPoll.SlowDown(int(data, "interval", 5))
-        "ok" -> TokenPoll.Ok(Secret(required(data, "token")), author(obj(data, "user")))
+        // 形状不对的令牌按坏响应处理（错误里不带原值），不让它进入会话或写盘
+        "ok" -> TokenPoll.Ok(Secret(required(data, "token").takeIf(TokenStore.TOKEN::matches) ?: throw BadResponse("令牌格式不正确")), author(obj(data, "user")))
         "denied" -> TokenPoll.Denied
         "expired" -> TokenPoll.Expired
         else -> throw BadResponse("未知的登录状态：$status")

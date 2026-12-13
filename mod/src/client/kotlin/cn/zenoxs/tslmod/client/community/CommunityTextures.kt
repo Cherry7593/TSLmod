@@ -8,6 +8,7 @@ import com.mojang.blaze3d.platform.NativeImage
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import net.minecraft.client.renderer.texture.DynamicTexture
@@ -19,7 +20,7 @@ import org.slf4j.LoggerFactory
  * - 远程图只用接口给的 `thumb` / `full` / `avatarUrl`（服务端已转 PNG），用原版 PNG 解码注册为动态纹理；
  * - 本地图（发动态的预览、最近截图）只为 PNG 生成缩略图，其他格式由界面显示文件名占位；
  * - 总像素与张数双重封顶的 LRU，淘汰时释放纹理；同时下载数有上限，后进先出（先下载刚滚进视野的）；
- * - 离开社区界面时 [releaseAll]，迟到的解码结果直接丢弃。
+ * - 离开社区界面时 [releaseAll]：中止在途下载，迟到的解码结果直接丢弃。
  */
 internal object CommunityTextures {
     sealed interface Entry {
@@ -40,7 +41,9 @@ internal object CommunityTextures {
     private val lru = LruBudget<String>(MAX_PIXELS, MAX_TEXTURES)
     private val downloads = LifoGate(4)
     private val cancels = HashMap<String, () -> Unit>()
+    private val inflight = ConcurrentHashMap<String, CompletableFuture<*>>()
     private val counter = AtomicInteger()
+    @Volatile
     private var generation = 0
     private val localIo = Executors.newSingleThreadExecutor { r -> Thread(r, "TSLmod-community-image").apply { isDaemon = true } }
 
@@ -59,6 +62,8 @@ internal object CommunityTextures {
         generation++
         cancels.values.forEach { it() }
         cancels.clear()
+        inflight.values.forEach { it.cancel(true) }
+        inflight.clear()
         val tm = CommunityMc.mc.textureManager
         for (entry in entries.values) if (entry is Entry.Ready) tm.release(entry.id)
         entries.clear()
@@ -70,7 +75,9 @@ internal object CommunityTextures {
         val gen = generation
         cancels[url] = downloads.submit {
             val future = CommunityClient.api.image(url)
-            future.thenApplyAsync({ result -> decodeRemote(result) }, localIo)
+            inflight[url] = future
+            future.whenComplete { _, _ -> inflight.remove(url, future) }
+            future.thenApplyAsync({ result -> if (gen == generation) decodeRemote(result) else null }, localIo)
                 .whenComplete { image, _ -> deliver(url, gen, image) }
             future
         }
@@ -80,7 +87,7 @@ internal object CommunityTextures {
     private fun startLocal(key: String, path: Path): Entry {
         entries[key] = Entry.Loading
         val gen = generation
-        CompletableFuture.supplyAsync({ decodeLocal(path) }, localIo).whenComplete { image, _ -> deliver(key, gen, image) }
+        CompletableFuture.supplyAsync({ if (gen == generation) decodeLocal(path) else null }, localIo).whenComplete { image, _ -> deliver(key, gen, image) }
         return Entry.Loading
     }
 

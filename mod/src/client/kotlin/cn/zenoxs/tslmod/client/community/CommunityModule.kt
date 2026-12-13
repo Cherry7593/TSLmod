@@ -1,5 +1,6 @@
 package cn.zenoxs.tslmod.client.community
 
+import cn.zenoxs.tslmod.CommunityConfig
 import cn.zenoxs.tslmod.client.TslClientModule
 import cn.zenoxs.tslmod.client.TslModClient
 import cn.zenoxs.tslmod.community.CommunityApi
@@ -78,8 +79,10 @@ internal object CommunityClient {
         val modVersion = version.substringBefore('+')
         val loader = FabricLoader.getInstance()
         val mcVersion = loader.getModContainer("minecraft").map { it.metadata.version.friendlyString }.orElse("unknown")
-        session = CommunitySession(TokenStore(loader.configDir.resolve("tslmod").resolve("community-token")))
-        api = CommunityApi(TslModClient.config.community.baseUrl, CommunityApi.userAgent(modVersion, mcVersion), { session.token }, session::onUnauthorized)
+        val baseUrl = TslModClient.config.community.baseUrl
+        val tokenFile = TokenStore.fileNameFor(baseUrl, CommunityConfig.DEFAULT_BASE_URL)
+        session = CommunitySession(TokenStore(loader.configDir.resolve("tslmod").resolve(tokenFile)))
+        api = CommunityApi(baseUrl, CommunityApi.userAgent(modVersion, mcVersion), { session.token }, session::onUnauthorized)
         clientName = CommunityApi.clientName(modVersion, mcVersion)
     }
 

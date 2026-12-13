@@ -6,6 +6,7 @@ import cn.zenoxs.tslmod.community.CommunityText
 import cn.zenoxs.tslmod.community.ImageFormat
 import cn.zenoxs.tslmod.community.PickedImage
 import cn.zenoxs.tslmod.community.RequestIds
+import cn.zenoxs.tslmod.community.Secret
 import cn.zenoxs.tslmod.community.SubmitKey
 import cn.zenoxs.tslmod.community.UiText
 import java.nio.file.Path
@@ -19,13 +20,14 @@ import net.minecraft.network.chat.Component
  * 本地只校验格式、数量与大小，原图原样上传。发布带 requestId，网络失败后再点「发布」复用同一个编号。
  */
 internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : CommunityScreen(feed) {
-    // 没发出去就关掉时保留草稿（本次游戏内），下次打开接着写；发成功才清空
-    private var content = draftContent
-    private var images: List<PickedImage> = draftImages
-    private var published = false
+    // 没发出去就关掉时保留草稿与它的 requestId（本次游戏内、同一个登录），下次打开接着写；
+    // 响应丢失后重开再发，仍是同一个编号，不会重复发帖。发成功才清空。
+    private val draft = Draft.current()
+    private var content by draft::content
+    private var images by draft::images
+    private val submitKey get() = draft.submitKey
     private var publishing = false
     private var shots: List<Path>? = null
-    private val submitKey = SubmitKey { RequestIds.generate("p") }
     private lateinit var editor: MultiLineEditBox
 
     private class Layout(val panel: Box, val text: Box, val remainingY: Int, val thumbsY: Int, val cell: Int, val hint: List<String>, val hintY: Int, val buttonsY: Int)
@@ -86,11 +88,6 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
         modal = false
     }
 
-    override fun onDispose() {
-        draftContent = if (published) "" else content
-        draftImages = if (published) emptyList() else images
-    }
-
     // ---- 发布 ------------------------------------------------------------------------------------
 
     private fun publish() {
@@ -107,8 +104,7 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
             publishing = false
             when (result) {
                 is ApiResult.Ok -> {
-                    submitKey.settle()
-                    published = true
+                    Draft.clear()
                     back()
                     feed.onPublished()
                 }
@@ -215,8 +211,21 @@ internal class CommunityComposeScreen(private val feed: CommunityFeedScreen) : C
         }
     }
 
-    private companion object {
-        var draftContent = ""
-        var draftImages: List<PickedImage> = emptyList()
+    /** 发动态草稿：绑定到当时的登录令牌，换了账号（或退出）就作废。 */
+    private class Draft(val owner: Secret?) {
+        var content = ""
+        var images: List<PickedImage> = emptyList()
+        val submitKey = SubmitKey { RequestIds.generate("p") }
+
+        companion object {
+            private var saved: Draft? = null
+
+            fun current(): Draft {
+                val owner = CommunityClient.session.token
+                return saved?.takeIf { it.owner == owner } ?: Draft(owner).also { saved = it }
+            }
+
+            fun clear() { saved = null }
+        }
     }
 }

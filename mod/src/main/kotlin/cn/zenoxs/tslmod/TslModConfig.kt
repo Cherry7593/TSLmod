@@ -54,12 +54,19 @@ data class CommunityConfig(
     companion object {
         const val DEFAULT_BASE_URL = "https://zenoxs.cn"
 
-        /** 只接受带主机名、无查询串的 http(s) 地址；去掉末尾 `/`。不合法时返回 null。 */
+        private val LOOPBACK = setOf("localhost", "127.0.0.1", "[::1]")
+
+        /**
+         * 只接受带主机名、无查询串与账号信息的 https 地址；明文 http 只允许本机回环（联调用），
+         * 免得令牌在网络上明文传输。去掉末尾 `/`；不合法时返回 null。
+         */
         fun normalizeBaseUrl(raw: String): String? {
             val text = raw.trim().trimEnd('/')
             val uri = try { URI(text) } catch (_: URISyntaxException) { return null }
             val scheme = uri.scheme?.lowercase()
-            if ((scheme != "https" && scheme != "http") || uri.host.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null || uri.rawUserInfo != null) return null
+            val host = uri.host?.lowercase()
+            if (host.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null || uri.rawUserInfo != null) return null
+            if (scheme != "https" && !(scheme == "http" && host in LOOPBACK)) return null
             return text
         }
     }

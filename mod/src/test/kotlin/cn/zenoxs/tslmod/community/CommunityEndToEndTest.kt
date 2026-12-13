@@ -33,7 +33,7 @@ class CommunityEndToEndTest {
     private class Recorded(val method: String, val path: String, val query: String?, val authorization: String?, val userAgent: String?,
                            val contentType: String?, val body: ByteArray)
 
-    private class Reply(val status: Int, val body: ByteArray, val contentType: String = "application/json", val delayMs: Long = 0)
+    private class Reply(val status: Int, val body: ByteArray, val contentType: String = "application/json", val delayMs: Long = 0, val contentLength: Long? = null)
 
     private val deviceCode = "RbmDdQjtfs62E9GC0WsgLkMJ5OeywNYSNGcelsnEJEg"
     private val token = "tslmod_" + "Zq9" + "x".repeat(40)
@@ -47,6 +47,7 @@ class CommunityEndToEndTest {
     private lateinit var server: HttpServer
     private lateinit var base: String
     private val pool = Executors.newCachedThreadPool()
+    private val direct = java.util.concurrent.Executor { it.run() }
 
     @BeforeEach
     fun start() {
@@ -75,7 +76,14 @@ class CommunityEndToEndTest {
         try {
             if (reply.delayMs > 0) Thread.sleep(reply.delayMs)
             exchange.responseHeaders.add("Content-Type", reply.contentType)
-            exchange.sendResponseHeaders(reply.status, reply.body.size.toLong().takeIf { it > 0 } ?: -1)
+            // contentLength 比实际正文长时模拟「响应头到了、正文中途断开」
+            exchange.sendResponseHeaders(reply.status, reply.contentLength ?: reply.body.size.toLong().takeIf { it > 0 } ?: -1)
+            if (reply.contentLength != null) {
+                // 先把响应头和半截正文真正发出去，再停住不发剩下的
+                exchange.responseBody.write(reply.body)
+                exchange.responseBody.flush()
+                Thread.sleep(3_000)
+            }
             exchange.responseBody.use { it.write(reply.body) }
         } catch (_: Exception) {
             // 客户端已超时断开
@@ -122,7 +130,7 @@ class CommunityEndToEndTest {
         routes["POST /api/mod/v1/posts"] = { ok("""{"post":$postJson,"deduplicated":false}""") }
 
         val store = TokenStore(dir.resolve("config/tslmod/community-token"))
-        val session = CommunitySession(store, log)
+        val session = CommunitySession(store, log, direct)
         val api = api(session)
         var now = 0L
         val login = DeviceLogin { now }
@@ -204,7 +212,7 @@ class CommunityEndToEndTest {
         routes["GET /api/mod/v1/me"] = { json(401, """{"success":false,"error":{"code":"unauthorized","message":"登录已失效，请在游戏里重新登录。"}}""") }
         val store = TokenStore(dir.resolve("community-token"))
         store.write(Secret(token))
-        val session = CommunitySession(store, log)
+        val session = CommunitySession(store, log, direct)
         val api = api(session)
         val result = api.me().get(10, TimeUnit.SECONDS)
         assertTrue((result as ApiResult.Failure).unauthorized)
@@ -243,7 +251,7 @@ class CommunityEndToEndTest {
             if (attempts.incrementAndGet() == 1) json(200, "{}", delayMs = 1_500)
             else ok("""{"comment":{"id":"510","author":$author,"content":"hi","removed":false,"replyTo":null,"floorNumber":null,"images":[],"createdAt":""}}""")
         }
-        val session = CommunitySession(TokenStore(dir.resolve("t")), log)
+        val session = CommunitySession(TokenStore(dir.resolve("t")), log, direct)
         session.signIn(Secret(token), Author("1", "a", null, null))
         val api = api(session, CommunityApi.Timeouts(request = Duration.ofMillis(400)))
         val id = RequestIds.generate("c")
@@ -262,7 +270,7 @@ class CommunityEndToEndTest {
             if (r.query == "src=a&w=512") Reply(200, png, "image/png") else json(404, """{"success":false,"error":{"code":"not_found","message":"图片不存在"}}""")
         }
         routes["GET /api/mod/v1/feed"] = { json(200, "{}", delayMs = 3_000) }
-        val session = CommunitySession(TokenStore(dir.resolve("t")), log)
+        val session = CommunitySession(TokenStore(dir.resolve("t")), log, direct)
         session.signIn(Secret(token), Author("1", "a", null, null))
         val api = api(session)
         assertArrayEquals(png, api.image("$base/api/mod/v1/img?src=a&w=512").ok())
@@ -276,6 +284,57 @@ class CommunityEndToEndTest {
         scope.track(slow)
         scope.cancel()
         assertTrue(slow.isCancelled)
+    }
+
+    @Test
+    fun `401 headers drop the token even if the body breaks, without resending`() {
+        routes["POST /api/mod/v1/posts/88/comments"] = { Reply(401, "{\"success\":false".toByteArray(), contentLength = 1000) }
+        val store = TokenStore(dir.resolve("t"))
+        val session = CommunitySession(store, log, direct)
+        session.signIn(Secret(token), Author("1", "a", null, null))
+        val api = api(session, CommunityApi.Timeouts(request = Duration.ofMillis(600)))
+        val result = api.comment("88", "hi", null, RequestIds.generate("c")).get(10, TimeUnit.SECONDS)
+        assertTrue((result as ApiResult.Failure).unauthorized, "$result")
+        assertNull(session.token); assertTrue(session.expired)
+        assertFalse(Files.exists(store.file))
+        assertEquals(1, requests.count { it.path.endsWith("/comments") }, "401 之后不再重发")
+    }
+
+    @Test
+    fun `a stalled response body times out and is retried with the same request id`() {
+        val attempts = AtomicInteger()
+        routes["POST /api/mod/v1/posts/88/comments"] = {
+            if (attempts.incrementAndGet() == 1) Reply(200, "{\"success\":true".toByteArray(), contentLength = 1000)
+            else ok("""{"comment":{"id":"511","author":$author,"content":"hi","removed":false,"replyTo":null,"floorNumber":null,"images":[],"createdAt":""}}""")
+        }
+        val session = CommunitySession(TokenStore(dir.resolve("t")), log, direct)
+        session.signIn(Secret(token), Author("1", "a", null, null))
+        val api = api(session, CommunityApi.Timeouts(request = Duration.ofMillis(600)))
+        val id = RequestIds.generate("c")
+        assertEquals("511", api.comment("88", "hi", null, id).ok().id)
+        assertEquals(listOf(id, id), requests.filter { it.path.endsWith("/comments") }.map {
+            JsonParser.parseString(it.body.toString(Charsets.UTF_8)).asJsonObject["requestId"].asString
+        })
+    }
+
+    @Test
+    fun `closing the screen during logout still clears the local token`() {
+        routes["POST /api/mod/v1/auth/logout"] = { json(200, """{"success":true,"data":{"revoked":true}}""", delayMs = 800) }
+        val store = TokenStore(dir.resolve("t"))
+        val session = CommunitySession(store, log, direct)
+        session.signIn(Secret(token), Author("1", "a", null, null))
+        val api = api(session)
+        val scope = RequestScope()
+        val pending = session.logout(api)
+        scope.track(pending)
+        scope.cancel() // 界面在服务端响应前关掉
+        assertTrue(pending.isCancelled)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (session.token != null && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertNull(session.token)
+        assertFalse(session.expired)
+        assertFalse(Files.exists(store.file))
+        assertEquals(1, requests.count { it.path.endsWith("/auth/logout") }, "吊销请求照常发出")
     }
 
     private class Part(val name: String, val filename: String?, val contentType: String?, val data: ByteArray) {

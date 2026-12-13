@@ -214,7 +214,9 @@ internal abstract class CommunityScreen(protected val parentScreen: Screen?) : S
     protected fun fail(result: ApiResult<*>) {
         if (result is ApiResult.Failure && result.unauthorized) {
             val root = root()
-            backToRoot()
+            // 可能是后台的父页请求先收到 401：从当前显示的那一页收起整条子页链
+            val shown = CommunityMc.screen() as? CommunityScreen
+            (if (shown != null && shown.root() === root) shown else this).backToRoot()
             root.onSignedOut()
             root.toast(UiText.key(CommunityText.ERROR_UNAUTHORIZED), WARN)
             return

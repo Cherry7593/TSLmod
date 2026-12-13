@@ -61,6 +61,9 @@ class CommunityJsonTest {
         assertEquals(TokenPoll.Expired, poll("""{"status":"expired"}"""))
         assertEquals(ApiResult.Failure(200, "bad_response", null),
             CommunityJson.envelope(200, """{"success":true,"data":{"status":"weird"}}""", CommunityJson::tokenPoll))
+        // 形状不对的令牌不进入会话，错误里也不带原值
+        val bad = CommunityJson.envelope(200, """{"success":true,"data":{"status":"ok","token":"oops secret","user":{"id":"1","nickname":"a"}}}""", CommunityJson::tokenPoll)
+        assertEquals(ApiResult.Failure(200, "bad_response", null), bad)
     }
 
     @Test

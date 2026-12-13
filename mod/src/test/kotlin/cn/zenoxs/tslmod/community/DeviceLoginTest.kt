@@ -70,6 +70,20 @@ class DeviceLoginTest {
     }
 
     @Test
+    fun `server intervals longer than a minute are honored`() {
+        val gen = started()
+        now += 5_000; login.pollDue()
+        login.onPoll(gen, ApiResult.Ok(TokenPoll.Pending(90)))
+        assertEquals(90_000, waiting().intervalMs)
+        now += 60_000
+        assertNull(login.pollDue())
+        now += 30_000
+        assertNotNull(login.pollDue())
+        login.onPoll(gen, ApiResult.Ok(TokenPoll.SlowDown(90)))
+        assertTrue(waiting().intervalMs >= 90_000)
+    }
+
+    @Test
     fun `denied and expired stop polling`() {
         var gen = started()
         now += 5_000; login.pollDue(); login.onPoll(gen, ApiResult.Ok(TokenPoll.Denied))

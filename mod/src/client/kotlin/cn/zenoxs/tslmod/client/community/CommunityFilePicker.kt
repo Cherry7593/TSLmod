@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory
 import org.lwjgl.sdl.SDLDialog
 import org.lwjgl.sdl.SDL_DialogFileCallback
 import org.lwjgl.sdl.SDL_DialogFileFilter
+import java.nio.ByteBuffer
 import org.lwjgl.system.MemoryUtil
 import org.lwjgl.system.Pointer
 //?} else {
@@ -43,18 +44,13 @@ internal object CommunityFilePicker {
     }
 
     //? if >=26.3 {
-    private fun showSdl(defaultDir: Path, deliver: (List<Path>) -> Unit) {
-        // 过滤器与回调必须活到 SDL 调用回调为止，在回调里（或失败时）释放
-        val filters = SDL_DialogFileFilter.malloc(1)
-        val name = MemoryUtil.memUTF8(FILTER_NAME)
-        val pattern = MemoryUtil.memUTF8(CommunityImages.DIALOG_PATTERNS.joinToString(";") { it.removePrefix("*.") })
-        filters.get(0).set(name, pattern)
-        var callback: SDL_DialogFileCallback? = null
-        fun release() {
-            MemoryUtil.memFree(name); MemoryUtil.memFree(pattern); filters.free()
-            callback?.let { cb -> CommunityMc.mc.execute { cb.free() } }
-        }
-        callback = SDL_DialogFileCallback.create { _, fileList, _ ->
+    // SDL 要求过滤器活到回调为止，且回调可能在本函数返回前、在任意线程被调用：
+    // 回调对象常驻不释放（同一时间只有一个对话框），过滤器内存留到下一次打开时再释放。
+    @Volatile
+    private var pending: ((List<Path>) -> Unit)? = null
+    private var held: Triple<SDL_DialogFileFilter.Buffer, ByteBuffer, ByteBuffer>? = null
+    private val callback: SDL_DialogFileCallback by lazy {
+        SDL_DialogFileCallback.create { _, fileList, _ ->
             val paths = ArrayList<Path>()
             if (fileList != 0L) {
                 var i = 0
@@ -65,15 +61,23 @@ internal object CommunityFilePicker {
                     i++
                 }
             }
-            release()
-            deliver(paths)
+            pending?.let { pending = null; it(paths) }
         }
+    }
+
+    private fun showSdl(defaultDir: Path, deliver: (List<Path>) -> Unit) {
+        held?.let { (filters, name, pattern) -> filters.free(); MemoryUtil.memFree(name); MemoryUtil.memFree(pattern) }
+        val name = MemoryUtil.memUTF8(FILTER_NAME)
+        val pattern = MemoryUtil.memUTF8(CommunityImages.DIALOG_PATTERNS.joinToString(";") { it.removePrefix("*.") })
+        val filters = SDL_DialogFileFilter.malloc(1)
+        filters.get(0).set(name, pattern)
+        held = Triple(filters, name, pattern)
+        pending = deliver
         try {
             SDLDialog.SDL_ShowOpenFileDialog(callback, 0L, CommunityMc.mc.window.handle(), filters, defaultDir.toAbsolutePath().toString(), true)
         } catch (e: Throwable) {
             logger.warn("无法打开系统选图框：{}", e.javaClass.simpleName)
-            release()
-            deliver(emptyList())
+            pending?.let { pending = null; it(emptyList()) }
         }
     }
     //?} else {

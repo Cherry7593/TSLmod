@@ -7,6 +7,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
 
 /**
  * 模组令牌的本地存放：单独一个文件（默认 `config/tslmod/community-token`），只存令牌本身，不进 `tslmod.json`。
@@ -51,6 +52,19 @@ class TokenStore(val file: Path) {
     fun delete(): Boolean = Files.deleteIfExists(file)
 
     companion object {
+        const val DEFAULT_FILE = "community-token"
+
+        /**
+         * 令牌按签发它的站点分文件：默认官网用 [DEFAULT_FILE]，其他地址（本地联调）各用一个带地址摘要的文件，
+         * 改了 `baseUrl` 不会把官网令牌发给别的站点。
+         */
+        fun fileNameFor(baseUrl: String, defaultBaseUrl: String): String {
+            val origin = baseUrl.trimEnd('/').lowercase()
+            if (origin == defaultBaseUrl.trimEnd('/').lowercase()) return DEFAULT_FILE
+            val digest = MessageDigest.getInstance("SHA-256").digest(origin.toByteArray(Charsets.UTF_8))
+            return DEFAULT_FILE + "-" + digest.take(6).joinToString("") { "%02x".format(it) }
+        }
+
         /** 契约 2.4：`tslmod_` 加 base64url；服务端只接受总长 ≤ 128。 */
         val TOKEN = Regex("^tslmod_[A-Za-z0-9_-]{16,121}$")
         private val OWNER_ONLY = PosixFilePermissions.fromString("rw-------")

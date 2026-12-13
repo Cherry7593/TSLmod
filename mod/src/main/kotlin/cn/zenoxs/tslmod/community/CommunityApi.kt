@@ -17,6 +17,8 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.slf4j.LoggerFactory
@@ -36,7 +38,7 @@ interface CommunityLog {
 /**
  * `/api/mod/v1` 客户端：JDK `HttpClient` 全异步，回调在后台线程上完成，由调用方切回主线程。
  *
- * - 带 Bearer 的请求收到 401 时回调 [onUnauthorized]（附上这次用的令牌，调用方据此只清掉同一个令牌）。
+ * - 带 Bearer 的请求一收到 401 响应头就回调 [onUnauthorized]（附上这次用的令牌，调用方据此只清掉同一个令牌），且不再重发。
  * - 发评论 / 发帖带 requestId，网络失败（超时、连接中断）时用完全相同的请求体自动重发一次。
  * - 返回的 future 被取消时会中止底层 HTTP 交换。
  * - 不跟随重定向，避免令牌被带到别处；响应体有大小上限；固定 HTTP/1.1。
@@ -127,7 +129,7 @@ class CommunityApi(
             return CompletableFuture.completedFuture(ApiResult.Failure(0, "bad_url", null))
         }
         val request = HttpRequest.newBuilder(uri).timeout(timeouts.image).header("User-Agent", userAgent).header("Accept", "image/png").GET().build()
-        return exchange(request, "GET", uri.path, null, retries = 0, maxBytes = MAX_IMAGE_BYTES) { status, bytes ->
+        return exchange(request, "GET", uri.path, null, retries = 0, maxBytes = MAX_IMAGE_BYTES, timeouts.image) { status, bytes ->
             if (status == 200) ApiResult.Ok(bytes) else CommunityJson.envelope(status, bytes.toString(Charsets.UTF_8)) { bytes }
         }
     }
@@ -158,7 +160,7 @@ class CommunityApi(
         if (token != null) builder.header("Authorization", "Bearer ${token.value}")
         if (contentType != null) builder.header("Content-Type", contentType)
         builder.method(method, body ?: HttpRequest.BodyPublishers.noBody())
-        return exchange(builder.build(), method, path.substringBefore('?'), token, retries, MAX_JSON_BYTES) { status, bytes ->
+        return exchange(builder.build(), method, path.substringBefore('?'), token, retries, MAX_JSON_BYTES, timeout) { status, bytes ->
             CommunityJson.envelope(status, bytes.toString(Charsets.UTF_8), parse)
         }
     }
@@ -170,31 +172,45 @@ class CommunityApi(
         token: Secret?,
         retries: Int,
         maxBytes: Long,
+        timeout: Duration,
         decode: (Int, ByteArray) -> ApiResult<T>,
     ): CompletableFuture<ApiResult<T>> {
         val result = CompletableFuture<ApiResult<T>>()
         val inFlight = AtomicReference<CompletableFuture<*>>()
         fun attempt(left: Int) {
-            val future = http.sendAsync(request) { LimitedBody(maxBytes) }
+            // 收到响应头就处理 401：即使随后正文读取失败，也立即丢弃令牌且不再重发
+            val status = AtomicInteger()
+            val future = http.sendAsync(request) { info ->
+                status.set(info.statusCode())
+                if (info.statusCode() == 401 && token != null) onUnauthorized(token)
+                LimitedBody(maxBytes)
+            }
             inFlight.set(future)
             if (result.isDone) { future.cancel(true); return }
+            // JDK 的 request timeout 只管到响应头；正文卡住时由这里按同一时限中止整次交换
+            val timedOut = AtomicBoolean(false)
+            CompletableFuture.delayedExecutor(timeout.toMillis(), TimeUnit.MILLISECONDS).execute {
+                if (!future.isDone) { timedOut.set(true); future.cancel(true) }
+            }
             future.whenComplete { response, error ->
                 if (result.isDone) return@whenComplete
                 if (error != null) {
                     val cause = unwrap(error)
-                    if (cause is CancellationException) { result.cancel(true); return@whenComplete }
-                    log.warn("$method $logPath 失败：${cause.javaClass.simpleName}")
+                    if (cause is CancellationException && !timedOut.get()) { result.cancel(true); return@whenComplete }
+                    val isTimeout = timedOut.get() || cause is HttpTimeoutException
+                    val reason = if (timedOut.get()) "HttpTimeoutException" else cause.javaClass.simpleName
+                    log.warn("$method $logPath 失败：$reason")
+                    if (status.get() == 401) { result.complete(ApiResult.Failure(401, "unauthorized", null)); return@whenComplete }
                     if (left > 0) { attempt(left - 1); return@whenComplete }
-                    result.complete(ApiResult.NetworkError(timeout = cause is HttpTimeoutException, reason = cause.javaClass.simpleName))
+                    result.complete(ApiResult.NetworkError(timeout = isTimeout, reason = reason))
                     return@whenComplete
                 }
                 val status = response.statusCode()
                 log.info("$method $logPath -> $status")
-                if (status == 401 && token != null) onUnauthorized(token)
                 result.complete(
                     try {
                         decode(status, response.body())
-                    } catch (e: RuntimeException) {
+                    } catch (_: RuntimeException) {
                         ApiResult.Failure(status, "bad_response", null)
                     },
                 )

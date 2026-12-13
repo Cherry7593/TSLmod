@@ -6,7 +6,8 @@ package cn.zenoxs.tslmod.community
  *
  * - 每次 [begin] 开一代 [generation]；取消或重新获取后，旧一代的迟到结果一律丢弃。
  * - 同一时刻最多一个轮询在途；按 `interval` 秒节奏轮询，`slow_down` 时在服务端间隔基础上再放慢 [SLOW_DOWN_STEP_MS]。
- * - 本地按 `expiresIn` 计时，到期即停止轮询并进入 [State.Expired]，不再发请求。
+ * - 本地按 `expiresIn` 计时，到期即停止轮询并进入 [State.Expired]，不再发请求；
+ *   在途请求到期后才返回的 `ok` 仍以服务端为准（令牌已签发，丢掉反而占用账号的令牌名额）。
  * - 设备码只留在本对象私有字段里，状态对象不含设备码与令牌之外的敏感信息（令牌由 [Secret] 打码）。
  */
 class DeviceLogin(private val clock: () -> Long = System::currentTimeMillis) {
@@ -111,11 +112,15 @@ class DeviceLogin(private val clock: () -> Long = System::currentTimeMillis) {
     companion object {
         const val SLOW_DOWN_STEP_MS = 5_000L
         private const val MIN_INTERVAL_MS = 1_000L
-        private const val MAX_INTERVAL_MS = 60_000L
+        /** 自己放慢时的上限；服务端要求的间隔再长也照办（只防离谱值）。 */
+        private const val MAX_SLOW_MS = 60_000L
+        private const val MAX_SERVER_MS = 600_000L
 
-        private fun seconds(interval: Int) = (interval * 1000L).coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
+        private fun seconds(interval: Int) = (interval * 1000L).coerceIn(MIN_INTERVAL_MS, MAX_SERVER_MS)
 
-        private fun slower(currentMs: Long, serverInterval: Int) =
-            (maxOf(currentMs, seconds(serverInterval)) + SLOW_DOWN_STEP_MS).coerceAtMost(MAX_INTERVAL_MS)
+        private fun slower(currentMs: Long, serverInterval: Int): Long {
+            val base = maxOf(currentMs, seconds(serverInterval))
+            return maxOf(base, (base + SLOW_DOWN_STEP_MS).coerceAtMost(MAX_SLOW_MS))
+        }
     }
 }

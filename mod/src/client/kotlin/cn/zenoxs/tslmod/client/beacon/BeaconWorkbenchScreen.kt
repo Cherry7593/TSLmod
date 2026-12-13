@@ -4,6 +4,7 @@ import cn.zenoxs.tslmod.beacon.BeaconBoundaryGeometry
 import cn.zenoxs.tslmod.beacon.BeaconCore
 import cn.zenoxs.tslmod.beacon.BeaconPacket
 import cn.zenoxs.tslmod.beacon.BeaconSelectionDraft
+import cn.zenoxs.tslmod.beacon.BeaconTerrainMap
 import cn.zenoxs.tslmod.beacon.BeaconText
 import cn.zenoxs.tslmod.beacon.BeaconUiCodec
 import cn.zenoxs.tslmod.beacon.BeaconViewport
@@ -23,7 +24,9 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.KeyEvent
 import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.network.chat.Component
+import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.util.Mth
 import net.minecraft.world.level.Level
@@ -144,7 +147,24 @@ internal class BeaconWorkbenchScreen private constructor(private var snap: Beaco
 
     private fun buttonWidth(text: String) = font.width(text) + 10
 
+    private data class LayoutKey(
+        val width: Int, val height: Int, val snapshot: BeaconPacket.Snapshot,
+        val size: Int, val dirty: Boolean, val canUndo: Boolean, val canRedo: Boolean,
+        val tool: Tool, val confirmUninstall: Boolean, val confirmClose: Boolean,
+        val savePending: Boolean, val pendingCore: CoreType?, val previewOn: Boolean,
+        val status: Pair<String, Int>,
+    )
+
+    private var cachedLayout: Pair<LayoutKey, Ui>? = null
+
     private fun layout(): Ui {
+        val key = LayoutKey(width, height, snap, draft.size, draft.dirty, draft.canUndo, draft.canRedo,
+            tool, confirmUninstall, confirmClose, savePending, pendingCore, BeaconBoundaryRenderer.isShowing(snap), statusText())
+        cachedLayout?.let { if (it.first == key) return it.second }
+        return buildLayout(key).also { cachedLayout = key to it }
+    }
+
+    private fun buildLayout(key: LayoutKey): Ui {
         val boxW = min(MAX_W, width - 24).coerceAtLeast(min(width - 4, 296))
         val boxH = min(MAX_H, height - 24).coerceAtLeast(min(height - 4, 200))
         val x0 = (width - boxW) / 2
@@ -192,7 +212,7 @@ internal class BeaconWorkbenchScreen private constructor(private var snap: Beaco
             buttons += label(Action.UninstallAsk, "全部卸下", uninstallStyle, lx, rowA, half)
             buttons += label(Action.Vanilla, "切换原版菜单", Style.NORMAL, lx + lw - half, rowA, half)
         }
-        val previewOn = BeaconBoundaryRenderer.isShowing(snap)
+        val previewOn = key.previewOn
         buttons += label(Action.Preview, if (previewOn) BeaconBoundaryRenderer.LABEL_ON else BeaconBoundaryRenderer.LABEL_OFF,
             if (!snap.bound) Style.DISABLED else if (previewOn) Style.ACTIVE else Style.NORMAL, lx, rowB, lw, PREVIEW_TIP)
 
@@ -262,7 +282,7 @@ internal class BeaconWorkbenchScreen private constructor(private var snap: Beaco
         val legend = legendPlaced.map { (row, x) -> (rx + x) to (barY + (barH - legendRows * 10) / 2 + row * 10 + 1) }
 
         // 状态条
-        val (status, statusColor) = statusText()
+        val (status, statusColor) = key.status
         val wrapped = BeaconText.wrap(status, rw, font::width)
         val statusLines = if (wrapped.size <= 2) wrapped else listOf(wrapped[0], ellipsize(wrapped[1] + "…", rw))
         val statusY = barY - 3 - statusLines.size * 10
@@ -454,17 +474,37 @@ internal class BeaconWorkbenchScreen private constructor(private var snap: Beaco
         g.text(shown, box.x + (box.w - g.width(shown) + 1) / 2, box.y + 3, text)
     }
 
+    private class TerrainTexture {
+        val map = BeaconTerrainMap()
+        val texture = DynamicTexture("TSLmod beacon terrain", BeaconTerrainMap.SIDE, BeaconTerrainMap.SIDE, false)
+    }
+
+    private var terrainTexture: TerrainTexture? = null
+
+    private fun drawTerrain(g: BeaconGfx, xs: IntArray, zs: IntArray) {
+        val side = BeaconTerrainMap.SIDE
+        // 四版均由 DynamicTexture 分配 NativeImage，默认 NEAREST；setPixel 直接接收 ARGB。
+        val terrain = terrainTexture ?: TerrainTexture().also {
+            Minecraft.getInstance().textureManager.register(TERRAIN_ID, it.texture)
+            terrainTexture = it
+        }
+        terrain.map.bake(BeaconTerrain.cache, snap.beaconChunkX, snap.beaconChunkZ)?.let { pixels ->
+            val image = checkNotNull(terrain.texture.pixels)
+            for (y in 0 until side) for (x in 0 until side) image.setPixel(x, y, pixels[y * side + x])
+            terrain.texture.upload()
+        }
+        g.blit(TERRAIN_ID, xs.first(), zs.first(), xs.last(), zs.last())
+    }
+
     private fun drawCanvas(g: BeaconGfx, c: Box, mx: Int, my: Int) {
         g.fill(c.x, c.y, c.right, c.bottom, CANVAS_BG)
         g.scissor(c.x, c.y, c.right, c.bottom)
         try {
             val cell = view.cellSize(c.w, c.h)
-            val lod = when { cell >= 16f -> 8; cell >= 8f -> 4; cell >= 4f -> 2; else -> 1 }
-            val step = 8 / lod
-            val cache = BeaconTerrain.cache
             val r = BeaconUiCodec.GRID_RADIUS
-            val xs = IntArray(r * 2 + 2) { floor(view.cellLeft(it - r, c.x, c.w, c.h)).toInt() }
-            val zs = IntArray(r * 2 + 2) { floor(view.cellTop(it - r, c.y, c.w, c.h)).toInt() }
+            val xs = BeaconTerrainMap.edges(view.cellLeft(-r, c.x, c.w, c.h), view.cellLeft(r + 1, c.x, c.w, c.h))
+            val zs = BeaconTerrainMap.edges(view.cellTop(-r, c.y, c.w, c.h), view.cellTop(r + 1, c.y, c.w, c.h))
+            drawTerrain(g, xs, zs)
             for (zi in 0..r * 2) {
                 val top = zs[zi]; val bottom = zs[zi + 1]
                 if (bottom <= c.y || top >= c.bottom) continue
@@ -472,21 +512,6 @@ internal class BeaconWorkbenchScreen private constructor(private var snap: Beaco
                     val left = xs[xi]; val right = xs[xi + 1]
                     if (right <= c.x || left >= c.right) continue
                     val o = ChunkOffset(xi - r, zi - r)
-                    val pixels = cache.peek(snap.beaconChunkX + o.dx, snap.beaconChunkZ + o.dz)
-                    if (pixels == null) drawUnknown(g, left, top, right, bottom)
-                    else for (j in 0 until lod) {
-                        val y1 = top + (bottom - top) * j / lod
-                        val y2 = top + (bottom - top) * (j + 1) / lod
-                        val row = (j * step + step / 2) * 8
-                        var i = 0
-                        while (i < lod) {
-                            val color = pixels[row + i * step + step / 2].let { if (it ushr 24 == 0) UNKNOWN_BG else it }
-                            var end = i + 1
-                            while (end < lod && pixels[row + end * step + step / 2].let { if (it ushr 24 == 0) UNKNOWN_BG else it } == color) end++
-                            g.fill(left + (right - left) * i / lod, y1, left + (right - left) * end / lod, y2, color)
-                            i = end
-                        }
-                    }
                     if (!draft.inRange(o)) { g.fill(left, top, right, bottom, 0xA0000000.toInt()); continue }
                     when (draft.stateOf(o)) {
                         CellState.SELECTED -> g.fill(left, top, right, bottom, 0x406FDB8A)
@@ -554,16 +579,6 @@ internal class BeaconWorkbenchScreen private constructor(private var snap: Beaco
             }
         } finally {
             g.endScissor()
-        }
-    }
-
-    private fun drawUnknown(g: BeaconGfx, left: Int, top: Int, right: Int, bottom: Int) {
-        g.fill(left, top, right, bottom, UNKNOWN_BG)
-        val w = right - left; val h = bottom - top
-        if (w >= 8 && h >= 8) {
-            g.fill(left + w / 2, top + 1, left + w / 2 + 1, bottom - 1, 0x12FFFFFF)
-            g.fill(left + 1, top + h / 2, right - 1, top + h / 2 + 1, 0x12FFFFFF)
-            g.border(left, top, right, bottom, 0x0CFFFFFF)
         }
     }
 
@@ -770,6 +785,10 @@ internal class BeaconWorkbenchScreen private constructor(private var snap: Beaco
 
     /** 被其他界面顶替（死亡、服务端打开别的菜单等）时也要通知服务端结束会话。 */
     override fun removed() {
+        if (terrainTexture != null) {
+            Minecraft.getInstance().textureManager.release(TERRAIN_ID)
+            terrainTexture = null
+        }
         if (draft.stroking) draft.endStroke()
         if (!fallbackRequested) sendClose()
         super.removed()
@@ -812,7 +831,7 @@ internal class BeaconWorkbenchScreen private constructor(private var snap: Beaco
         private const val CARD_BG_SOLID = 0xF2171D23.toInt()
         private const val HOVER = 0x24FFFFFF
         private const val CANVAS_BG = 0xFF0B0F12.toInt()
-        private const val UNKNOWN_BG = 0xFF161B21.toInt()
+        private val TERRAIN_ID = Identifier.fromNamespaceAndPath("tslmod", "beacon/terrain")
         private const val TOOLTIP_BG = 0xF0101418.toInt()
         private const val TEXT_PRIMARY = 0xFFE7EDE9.toInt()
         private const val TEXT_SECONDARY = 0xFF9AA5AA.toInt()

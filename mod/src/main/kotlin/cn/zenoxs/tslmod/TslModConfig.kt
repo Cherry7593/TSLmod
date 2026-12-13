@@ -50,6 +50,8 @@ data class XaeroSyncConfig(
 data class CommunityConfig(
     /** 官网地址（不带末尾 `/`）；本地预览测试时可改成 `http://localhost:3000` 之类。 */
     val baseUrl: String = DEFAULT_BASE_URL,
+    /** 聊天等文本里点社区帖子链接时直接在游戏里打开详情；关掉则完全走原版打开网址流程。 */
+    val openLinksInGame: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_BASE_URL = "https://zenoxs.cn"
@@ -185,10 +187,13 @@ data class TslModConfig(
             )
         }
 
-        /** 缺失、类型不对或不是合法 http(s) 地址时用默认官网。 */
+        /** 每个字段独立回退：地址缺失、类型不对或不合法时用默认官网；开关缺失或不是布尔值时默认开。 */
         private fun readCommunity(obj: JsonObject?, defaults: CommunityConfig): CommunityConfig {
-            val raw = (obj?.get("baseUrl") as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: return defaults
-            return CommunityConfig(CommunityConfig.normalizeBaseUrl(raw) ?: defaults.baseUrl)
+            if (obj == null) return defaults
+            val baseUrl = (obj["baseUrl"] as? JsonPrimitive)?.takeIf { it.isString }?.asString
+                ?.let(CommunityConfig::normalizeBaseUrl) ?: defaults.baseUrl
+            val openLinks = (obj["openLinksInGame"] as? JsonPrimitive)?.takeIf { it.isBoolean }?.asBoolean ?: defaults.openLinksInGame
+            return CommunityConfig(baseUrl, openLinks)
         }
 
         /** 每个字段独立回退默认值：缺失、类型错误或越界都不影响其他字段。 */

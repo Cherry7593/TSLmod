@@ -125,8 +125,28 @@ class CommunityStorageTest {
         val config = TslModConfig.load(configFile)
         assertEquals(CommunityConfig(), config.community)
         assertEquals("https://zenoxs.cn", config.community.baseUrl)
+        assertTrue(config.community.openLinksInGame, "旧配置没有开关时默认在游戏里打开")
         assertFalse(config.chat.tabsEnabled); assertEquals(3, config.xaero.radius)
         assertEquals(input, Files.readString(configFile), "读取不改写")
+    }
+
+    @Test
+    fun `open links switch defaults on, reads independently and never rewrites on load`() {
+        for ((input, expected) in listOf(
+            """{"community":{"baseUrl":"http://127.0.0.1:3000"}}""" to CommunityConfig("http://127.0.0.1:3000", true),
+            """{"community":{"openLinksInGame":false}}""" to CommunityConfig(openLinksInGame = false),
+            """{"community":{"openLinksInGame":"false","baseUrl":7}}""" to CommunityConfig(),
+            """{"community":{"openLinksInGame":null}}""" to CommunityConfig(),
+            """{"community":[]}""" to CommunityConfig(),
+        )) {
+            Files.writeString(configFile, input)
+            assertEquals(expected, TslModConfig.load(configFile).community, input)
+            assertEquals(input, Files.readString(configFile), "读取不改写")
+        }
+        val off = TslModConfig(community = CommunityConfig(openLinksInGame = false))
+        off.save(configFile)
+        assertEquals(off, TslModConfig.load(configFile))
+        assertFalse((JsonParser.parseString(Files.readString(configFile)).asJsonObject["community"] as JsonObject)["openLinksInGame"].asBoolean)
     }
 
     @Test
@@ -202,6 +222,7 @@ class CommunityStorageTest {
             CommunityText.IMAGE_UNSUPPORTED to "只支持 JPG、PNG、WebP 图片。", CommunityText.IMAGE_TOTAL_TOO_LARGE to "图片加起来太大了，少放几张再试。",
             CommunityText.COMPOSE_EMPTY to "写点字或加张图再发。", CommunityText.NO_SCREENSHOTS to "截图文件夹里还没有图。",
             CommunityText.ERROR_RATE_LIMITED to "操作太快了，歇一会儿再试。", CommunityText.ERROR_GENERIC to "出了点问题，稍后再试。",
+            CommunityText.OPEN_IN_BROWSER to "用浏览器打开",
         )
         for ((key, text) in finalized) assertEquals(text, zh[key].asString, key)
         assertEquals(keys.toSet(), finalized.keys + CommunityText.TITLE, "每个键都有定稿文案核对")

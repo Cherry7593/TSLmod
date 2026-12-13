@@ -60,6 +60,7 @@ object CommunityText {
     const val COMMENTS = P + "comments"
     const val EXPAND = P + "expand"
     const val IMAGE_FAILED = P + "image_failed"
+    const val OPEN_IN_BROWSER = P + "open_in_browser"
 
     const val COMMENT_PLACEHOLDER = P + "comment.placeholder"
     const val SEND = P + "comment.send"

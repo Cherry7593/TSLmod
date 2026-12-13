@@ -76,5 +76,6 @@
   "tslmod.community.image.unsupported": "Only JPG, PNG and WebP images are supported.",
   "tslmod.community.image.total_too_large": "The images are too large in total. Remove a few and try again.",
   "tslmod.community.compose.empty": "Write something or add an image first.",
-  "tslmod.community.compose.no_screenshots": "No screenshots yet."
+  "tslmod.community.compose.no_screenshots": "No screenshots yet.",
+  "tslmod.community.open_in_browser": "Open in browser"
 }

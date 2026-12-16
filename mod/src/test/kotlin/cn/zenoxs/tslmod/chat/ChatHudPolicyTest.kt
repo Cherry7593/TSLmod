@@ -10,6 +10,7 @@ class ChatHudPolicyTest {
     @Test fun `closed HUD follows only a concrete tab with tabs and following enabled`() {
         for (view in listOf("global", "local", "town", "pm", "pm:Alex")) assertTrue(ChatHudPolicy.follows(true, true, true, view))
         assertFalse(ChatHudPolicy.follows(true, true, true, "all"))
+        assertFalse(ChatHudPolicy.follows(true, true, true, ""))
         assertFalse(ChatHudPolicy.follows(true, false, true, "global")) // 关闭跟随：合上看原版
         assertFalse(ChatHudPolicy.follows(false, true, true, "global"))
         assertFalse(ChatHudPolicy.follows(true, true, false, "global"))
@@ -41,7 +42,7 @@ class ChatHudPolicyTest {
 
     @Test fun `system passthrough stays on public channels while town and PM stay chat-only`() {
         for (view in listOf("global", "local", "trade")) assertTrue(ChatHudPolicy.includesSystemLines(view), view)
-        for (view in listOf("all", "town", "pm", "pm:Alex", "pm:Bob")) assertFalse(ChatHudPolicy.includesSystemLines(view), view)
+        for (view in listOf("", "all", "town", "pm", "pm:Alex", "pm:Bob")) assertFalse(ChatHudPolicy.includesSystemLines(view), view)
     }
 
     @Test fun `PM wheel cycling includes all-PM view and contacts in both directions`() {
@@ -59,7 +60,7 @@ class ChatHudPolicyTest {
 
         // 从非私聊页签悬停私聊滚轮：向下先入全部私聊，向上入末尾联系人。
         assertEquals("pm", ChatHudPolicy.cyclePmView("global", contacts, 1))
-        assertEquals("pm:Bob", ChatHudPolicy.cyclePmView("all", contacts, -1))
+        assertEquals("pm:Bob", ChatHudPolicy.cyclePmView("global", contacts, -1))
 
         // 单联系人也能在「全部私聊」与该对象之间往返切换。
         assertEquals("pm:Alex", ChatHudPolicy.cyclePmView("pm", listOf("Alex"), 1))

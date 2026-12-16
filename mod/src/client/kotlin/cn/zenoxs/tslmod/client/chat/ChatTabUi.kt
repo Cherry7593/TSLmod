@@ -30,15 +30,13 @@ import net.minecraft.client.input.MouseButtonEvent
  *   压在同一位置，不启用。
  * - 只画在输入框与消息之间的空档（见 [ChatTabLayout]），不压原版消息；不做消息过滤。
  * - 输入以 `/` 开头、原版补全列表打开或有命令用法提示时整行隐藏，也不拦截任何点击/按键，补全照常工作。
- * - 最前面是虚拟的“综合”页签（`all`）；`pm:<名字>` 视图高亮在私聊页签上。
+ * - “综合”对应服务端真实的 `global`；`pm:<名字>` 视图高亮在私聊页签上。
  * - 发往提示始终使用服务器已确认的目标；滚轮或 Alt + 方向键可切换页签。
  *
  * 全部通过 Fabric screen 事件挂接；读取原版私有字段用 [ChatScreenAccessor] / [CommandSuggestionsAccessor]。
  */
 object ChatTabUi {
 
-    /** ChatState 里的虚拟“综合”视图；不在 channels 里，不能静音。 */
-    private const val ALL = "all"
     /** 私聊频道 id；`pm:<名字>` 是只看某个对象的私聊视图，高亮在私聊页签上。 */
     private const val PM = "pm"
     private const val TEXT_Y = 3
@@ -124,8 +122,6 @@ object ChatTabUi {
         val badge: String?,
         val mentions: Int = 0,
         val mention: String? = ChatTabLayout.badgeText(mentions)?.let { "@$it" },
-        /** “综合”页签不是真实频道：不能静音，也没有发言权限一说。 */
-        val isChannel: Boolean = true,
     )
 
     private class Target(val prefix: String, val name: String, val color: Int, val blocked: Boolean, val pm: Boolean)
@@ -167,10 +163,9 @@ object ChatTabUi {
         val cfg = TslModClient.config.chat
         val viewing = state.selected
         val peerView = viewing.takeIf { it.startsWith("$PM:") }?.substringAfter(':')?.takeIf { it.isNotBlank() }
-        val all = Tab(ALL, "综合", TEXT, muted = false, canSpeak = true, unread = 0, badge = null, isChannel = false)
-        val tabs = listOf(all) + channels.map { ch ->
+        val tabs = channels.map { ch ->
             val unread = state.unread(ch.id)
-            val label = if (ch.id == PM) "私聊" else ch.label.ifBlank { ch.id }
+            val label = ChatHudPolicy.tabLabel(ch)
             Tab(
                 id = ch.id,
                 label = (if (ch.muted) "∕ " else "") + if (ch.id == PM && peerView != null) "$label·$peerView" else label,
@@ -188,16 +183,15 @@ object ChatTabUi {
         val selected = tabs.indexOfFirst { it.id == selectedId }
         val activeId = state.activeChannel
         val pm = state.pmTarget?.takeIf { it.isNotBlank() }
-        val inspected = peerView ?: pm
-        val block = state.pmBlock()
-        val target = if (inspected != null && block != null) {
-            Target(block.label, inspected, TEXT_DIM, blocked = true, pm = true)
-        } else if (pm != null) {
-            Target("私聊", pm, PM_COLOR, blocked = false, pm = true)
-        } else {
-            val active = tabs.firstOrNull { it.isChannel && it.id == activeId }
-            val blocked = active?.canSpeak != true
-            Target(if (blocked) "不可发言" else "发往", active?.label ?: activeId.ifBlank { "未知频道" }, active?.color ?: TEXT, blocked, pm = false)
+        val tab = tabs.getOrNull(selected)
+        val block = state.sendBlock()
+        val target = when {
+            block != null -> {
+                val name = if (selectedId == PM) peerView ?: pm ?: "私聊" else tab?.label ?: "无可用频道"
+                Target(block.label, name, WARN, blocked = true, pm = selectedId == PM)
+            }
+            pm != null -> Target("私聊", pm, PM_COLOR, blocked = false, pm = true)
+            else -> Target("发往", tab?.label ?: activeId, tab?.color ?: TEXT, blocked = false, pm = false)
         }
 
         val width = screen.width
@@ -211,10 +205,10 @@ object ChatTabUi {
         val name = ellipsize(font, target.name, CHIP_NAME_MAX)
         val nameWidth = font.width(name)
         val fullChip = 5 + font.width(target.prefix) + 4 + nameWidth + 4
-        val compactName = if (target.pm && target.blocked) target.prefix else name
+        val compactName = if (target.blocked) target.prefix else name
         val compactChip = 5 + font.width(compactName) + 4
         // 页签区至少要能放下一个缩短的页签和两侧箭头，否则先压缩、再省略“发往”提示（目标色线仍在）。
-        val minTabs = PAD * 2 + ChatTabLayout.MIN_LABEL + sizes.maxOf { it.marksWidth } + (ARROW_WIDTH + ChatTabLayout.GAP) * 2
+        val minTabs = PAD * 2 + ChatTabLayout.MIN_LABEL + (sizes.maxOfOrNull { it.marksWidth } ?: 0) + (ARROW_WIDTH + ChatTabLayout.GAP) * 2
         val chip = when {
             inner - fullChip - CHIP_GAP >= minTabs + 30 -> Chip(contentRight - fullChip, fullChip, target.prefix, name)
             inner - compactChip - CHIP_GAP >= minTabs -> Chip(contentRight - compactChip, compactChip, null, compactName)
@@ -264,7 +258,7 @@ object ChatTabUi {
                         val arrowEnd = p.x + PAD + p.labelWidth
                         selectTab(tab.id, tab.id == PM && x >= arrowEnd - font.width(DROP) && x < arrowEnd + PAD)
                     }
-                    MOUSE_BUTTON_RIGHT -> { closePopup(); if (tab.isChannel && tab.id != PM) ChatTabs.mute(tab.id) else return false }
+                    MOUSE_BUTTON_RIGHT -> { closePopup(); if (tab.id != PM) ChatTabs.mute(tab.id) else return false }
                     else -> return false
                 }
             }
@@ -289,6 +283,7 @@ object ChatTabUi {
     }
 
     private fun cycle(f: Frame, delta: Int) {
+        if (f.tabs.isEmpty()) return
         val next = ChatTabLayout.cycle(f.selected, delta, f.tabs.size)
         if (next != f.selected) selectTab(f.tabs[next].id)
     }
@@ -337,7 +332,7 @@ object ChatTabUi {
                 Hit.Next -> arrowTooltip(f, f.row.lastShown + 1 until f.tabs.size)
             })
             Hover.OnChip -> tooltip(c, f, mouseX, chipTooltip(f))
-            null -> if (f.viewing == PM && !f.target.pm && f.recentPeer == null) {
+            null -> if (f.viewing == PM && ChatTabs.state.pmTarget == null && f.recentPeer == null) {
                 val hint = "输入 /msg <玩家> 发起私聊"
                 val y = f.top - LINE - 1
                 c.fill(EDGE, y - 1, EDGE + 6 + c.font.width(hint), f.top, BG_SELECTED)
@@ -406,16 +401,15 @@ object ChatTabUi {
 
     private fun tabTooltip(f: Frame, t: Tab, selected: Boolean): List<Line> = buildList {
         add(Line(t.label, if (t.muted) TEXT_SOFT else t.color))
-        if (!t.isChannel) add(Line("所有频道的消息都在这里", TEXT_SOFT))
         if (selected) add(Line("正在查看", TEXT_SOFT))
         if (t.id == PM) add(Line("点 ▾ 查看联系人或发起新私聊", TEXT_SOFT))
         if (t.mentions > 0) add(Line("有 ${t.mentions} 条消息 @你", MENTION))
         if (t.unread > 0) add(Line("未读 ${t.unread} 条", TEXT_SOFT))
         if (t.muted) add(Line("已静音：不再接收这个频道的新消息", TEXT_SOFT))
-        if (t.isChannel && !t.canSpeak) add(Line("只读频道：不能在此发言", WARN))
-        else if (t.isChannel && t.id == f.activeId && !f.target.pm) add(Line("你的发言会进入这个频道", TEXT_SOFT))
-        add(Line(if (t.isChannel && t.id != PM) "左键切换 · 右键" + (if (t.muted) "恢复" else "静音") else "左键切换", TEXT_DIM))
-        if (selected && t.isChannel && !t.muted && t.id != PM) add(Line("再次点击刷新最近历史", TEXT_DIM))
+        if (!t.canSpeak) add(Line("只读频道：不能在此发言", WARN))
+        else if (!f.target.blocked && t.id == f.activeId && !f.target.pm) add(Line("你的发言会进入这个频道", TEXT_SOFT))
+        add(Line(if (t.id != PM) "左键切换 · 右键" + (if (t.muted) "恢复" else "静音") else "左键切换", TEXT_DIM))
+        if (selected && !t.muted && t.id != PM) add(Line("再次点击刷新最近历史", TEXT_DIM))
         add(Line(
             if (t.id == PM && ChatTabs.state.contacts.isNotEmpty()) "滚轮切换私聊对象 · Alt + ← / → 切换页签"
             else "滚轮或 Alt + ← / → 切换页签",
@@ -435,16 +429,9 @@ object ChatTabUi {
     private fun chipTooltip(f: Frame): List<Line> = buildList {
         val target = f.target
         when {
-            target.pm && target.blocked -> add(Line("${target.name}：${target.prefix} · 暂不发送私聊", WARN))
-            target.pm -> {
-                add(Line("私聊中：消息只发给 ${target.name}", PM_COLOR))
-            }
-            target.blocked -> add(Line("你当前不能在「${target.name}」发言", WARN))
+            target.blocked -> add(Line("${target.name}：${target.prefix} · 暂不发送，保留草稿", WARN))
+            target.pm -> add(Line("私聊中：消息只发给 ${target.name}", PM_COLOR))
             else -> add(Line("消息将发往「${target.name}」", target.color))
-        }
-        val viewing = f.tabs.getOrNull(f.selected)
-        if (viewing != null && viewing.isChannel && !target.pm && viewing.id != f.activeId) {
-            add(Line("正在查看「${viewing.label}」，发言仍进入「${target.name}」", TEXT_SOFT))
         }
         if (!target.pm) f.recentPeer?.let { add(Line("最近私聊：$it", TEXT_SOFT)) }
         add(Line("发言目标以服务端确认为准", TEXT_DIM))

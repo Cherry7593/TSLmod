@@ -76,9 +76,33 @@ class ChatCodecTest {
         }
     }
 
+    @Test fun `only numbered servers receive switch ids`() {
+        fun numbered(n: String) = decode(state.replace("\"v\":1", "\"v\":1,\"switchId\":$n"))
+        assertEquals(0L, (numbered("0") as Packet.State).switchId)
+        assertEquals(81L, (numbered("81") as Packet.State).switchId)
+        assertNull(numbered("-1"))
+        assertNull(numbered("\"81\""))
+        assertEquals("""{"v":1,"type":"switch_channel","channel":"global","switchId":7}""",
+            ChatCodec.switchChannel("global", switchId = 7)!!.decodeToString())
+        assertNull(ChatCodec.switchChannel("global", switchId = 0))
+    }
+
+    @Test fun `single public capability fits the existing v1 hello even on long builds`() {
+        fun hello(version: String) = ChatCodec.hello(version)!!.decodeToString()
+        val current = """{"v":1,"type":"hello","modVersion":"0.2.7+single-public"}"""
+        assertEquals(current, hello("0.2.7"))
+        assertEquals(current, hello("0.2.7+single-public"))
+        assertNotEquals("""{"v":1,"type":"hello","modVersion":"0.2.7"}""", hello("0.2.7"))
+        val prefix = "中".repeat(64 - "+single-public".length)
+        assertEquals("""{"v":1,"type":"hello","modVersion":"$prefix+single-public"}""", hello("中".repeat(64)))
+        val shorter = prefix.dropLast(1)
+        assertEquals(hello(shorter), hello(shorter + "\uD83D\uDE00"))
+        assertNull(ChatCodec.hello("+single-public"))
+    }
+
     @Test fun `requests contain only the operation fields`() {
         assertEquals("""{"v":1,"type":"request_online"}""", ChatCodec.requestOnline()!!.decodeToString())
-        assertEquals("""{"v":1,"type":"hello","modVersion":"1.2"}""", ChatCodec.hello("1.2")!!.decodeToString())
+        assertEquals("""{"v":1,"type":"switch_channel","channel":"global"}""", ChatCodec.switchChannel("global")!!.decodeToString())
         assertEquals("""{"v":1,"type":"switch_channel","channel":"pm","pmTarget":"Alex_1"}""", ChatCodec.switchChannel("pm", "Alex_1")!!.decodeToString())
         assertEquals("""{"v":1,"type":"switch_channel","channel":"local"}""", ChatCodec.switchChannel("local", null)!!.decodeToString())
         assertEquals("""{"v":1,"type":"toggle_mute","channel":"town","muted":false}""", ChatCodec.toggleMute("town", false)!!.decodeToString())

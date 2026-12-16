@@ -47,9 +47,9 @@ public abstract class ChatScreenTabRouteMixin {
     // Only after vanilla suggestions/keybindings declined Enter. Cancel the submit AND its draft cleanup.
     @Inject(method = "keyPressed(Lnet/minecraft/client/input/KeyEvent;)Z", cancellable = true,
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/ChatScreen;handleChatInput(Ljava/lang/String;Z)V"))
-    private void tslmod$keepPrivateDraft(KeyEvent key, CallbackInfoReturnable<Boolean> cir) {
-        if (TslModClient.INSTANCE.getConfig().getChat().getTabsEnabled() && ChatTabs.INSTANCE.getState().pmBlock() != null && ChatTabs.INSTANCE.chatOpen()
-                && !((ChatScreenAccessor) this).tslmod$input().getValue().stripLeading().startsWith("/")) {
+    private void tslmod$keepUnconfirmedDraft(KeyEvent key, CallbackInfoReturnable<Boolean> cir) {
+        if (ChatTabs.INSTANCE.chatOpen() && ChatTabs.INSTANCE.getState().blockSubmit(
+                ((ChatScreenAccessor) this).tslmod$input().getValue(), TslModClient.INSTANCE.getConfig().getChat().getTabsEnabled())) {
             cir.setReturnValue(true);
         }
     }

@@ -17,7 +17,7 @@ class PmPopupTest {
         p.click(f, x.toDouble(), y.toDouble(), button)
 
     @Test fun `main enters most recent peer without clearing aggregate and arrow only toggles`() {
-        assertEquals(Action.Select("pm:Player0"), p.mainClick("all", names))
+        assertEquals(Action.Select("pm:Player0"), p.mainClick("global", names))
         assertEquals(Mode.CLOSED, p.mode)
         p.mainClick("pm:Player0", names)
         assertEquals(Mode.CONTACTS, p.mode)
@@ -30,7 +30,7 @@ class PmPopupTest {
     }
 
     @Test fun `empty first click selects summary and leaves contacts open`() {
-        assertEquals(Action.Select("pm"), p.mainClick("all", emptyList()))
+        assertEquals(Action.Select("pm"), p.mainClick("global", emptyList()))
         assertEquals(Mode.CONTACTS, p.mode)
         assertEquals(Action.None, p.mainClick("pm", emptyList()))
         assertEquals(Mode.CLOSED, p.mode)
@@ -60,7 +60,7 @@ class PmPopupTest {
         state.accept(Packet.State("global", null, listOf(pm), true, true))
         repeat(11) { i ->
             val line = ChatLine("m$i", i.toLong(), "P$i", "{}", "P$i")
-            state.accept(Packet.Message("pm", line))
+            state.accept(Packet.Message("pm", line), browsing = false)
         }
         p.open()
         fun contacts() = p.layout(320, 200, 200, state.contacts, null, null)!!

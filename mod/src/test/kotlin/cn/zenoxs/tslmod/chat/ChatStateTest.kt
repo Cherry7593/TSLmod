@@ -22,7 +22,8 @@ class ChatStateTest {
         assertEquals(listOf("pm", "town"), s.channels.map { it.id }); assertEquals("Alex", s.pmTarget); assertTrue(s.ready)
         s.select("town"); s.select("unknown"); assertEquals("town", s.selected); assertEquals("pm", s.activeChannel)
         s.accept(start); assertEquals(2, s.channels.size)
-        s.accept(Packet.State("town", null, emptyList(), true, true)); assertEquals("all", s.selected)
+        s.accept(Packet.State("town", null, emptyList(), true, true)); assertEquals("", s.selected)
+        assertEquals(ChatState.SendBlock.UNAVAILABLE, s.sendBlock())
         assertEquals("town", s.activeChannel); assertNull(s.pmTarget); assertTrue(s.lines("town").isEmpty())
     }
 
@@ -39,8 +40,8 @@ class ChatStateTest {
         history("trade", true, false, 4); history("party_1", true, false, 5)
         val changed = listOf(ch("party_1", muted = true).copy(label = "队伍", color = "#123456", canSpeak = false), ch("help"))
         val reload = Packet.State("help", null, changed, true, true)
-        s.accept(reload); assertEquals(changed, s.channels); assertEquals("all", s.selected)
-        live("trade", 6); live("party_1", 7); s.select("trade"); assertEquals("all", s.selected)
+        s.accept(reload); assertEquals(changed, s.channels); assertEquals("help", s.selected)
+        live("trade", 6); live("party_1", 7); s.select("trade"); assertEquals("help", s.selected)
         s.accept(start.copy(channels = rows, last = true))
         history("trade", false, true, 8); history("party_1", false, true, 9)
         assertTrue(ids("trade").isEmpty()); assertEquals(listOf("m3"), ids("party_1"))
@@ -73,8 +74,8 @@ class ChatStateTest {
         assertEquals(listOf("m1"), ids("pm:alex")); assertEquals("Bob", s.recentPeer); assertEquals(2, s.unread("pm"))
         s.select("pm:Alex"); assertEquals(1, s.unread("pm")); live("town", 3); history("town", true, false, 4)
         snapshot("global"); live("town", 6); history("town", false, true, 5); snapshot("pm", "town", "global")
-        assertNull(s.recentPeer); assertTrue(s.lines("pm").isEmpty()); assertEquals(0, s.unread("town")); assertEquals("all", s.selected)
-        assertTrue(s.lines("town").isEmpty()); assertTrue(s.lines("all").isEmpty())
+        assertNull(s.recentPeer); assertTrue(s.lines("pm").isEmpty()); assertEquals(0, s.unread("town")); assertEquals("global", s.selected)
+        assertTrue(s.lines("town").isEmpty()); assertTrue(s.lines("global").isEmpty())
     }
 
     @Test fun `mute retains displayed rows but stops incoming data while read-only can still receive`() {
@@ -90,7 +91,7 @@ class ChatStateTest {
         s.select("global"); assertEquals(0, s.unread("global"))
     }
 
-    @Test fun `all and closed chat preserve individual badges until that channel is viewed`() {
+    @Test fun `legacy local and closed chat preserve badges until that channel is viewed`() {
         snapshot("global", "local"); live("local", 1); assertEquals(1, s.unread("local"))
         s.select("local"); assertEquals(0, s.unread("local"))
         s.accept(Packet.Message("local", row(2)), browsing = false)
@@ -112,8 +113,8 @@ class ChatStateTest {
 
         // 有界面盖着 / F1：browsing = false，照常累计。
         s.select("global"); s.accept(Packet.Message("global", row(7)), browsing = false); assertEquals(1, s.unread("global"))
-        // 综合页签保持原有规则：浏览时具体频道照常记未读。
-        s.select("all"); msg("local", 8); assertEquals(1, s.unread("local"))
+        // 旧服独有的本服消息不属于 global。
+        msg("local", 8); assertEquals(1, s.unread("local"))
     }
 
     private fun mention(channel: String, n: Int, browsing: Boolean = false) =
@@ -160,17 +161,18 @@ class ChatStateTest {
         assertPublicAlerts(0, 0, 0)
     }
 
-    @Test fun `all merges history and live public copies without changing individual views`() {
+    @Test fun `legacy global retains its own history and never aggregates town or PM`() {
         snapshot("global", "local", "town", "pm")
         history("local", true, true, 1); history("global", true, true, 1, 2)
         mention("global", 3); mention("local", 3)
         live("town", 4); live("pm", 5, "Alex")
-        assertEquals(listOf("m1", "m2", "m3", "m4", "m5"), ids("all"))
+        assertFalse(s.select("all")); assertTrue(ids("all").isEmpty()); assertEquals("global", s.selected)
         assertEquals(listOf("m1", "m2", "m3"), ids("global"))
         assertEquals(listOf("m1", "m3"), ids("local"))
-        s.select("all")
-        assertEquals(0, s.totalMentions)
-        assertEquals(1, s.unread("global")); assertEquals(1, s.unread("local"))
+        assertPublicAlerts(1, 1, 1)
+        s.select("global")
+        assertPublicAlerts(0, 0, 0)
+        assertEquals(1, s.unread("town")); assertEquals(1, s.unread("pm"))
     }
 
     @Test fun `history suppresses a late public echo without linking town or PM badges`() {
@@ -201,11 +203,11 @@ class ChatStateTest {
         assertEquals((9 downTo 0).map { "P$it" }, s.contacts.take(10))
         assertEquals(listOf("Bo", "Alex", "New"), s.contacts.drop(10))
         s.select("pm:Fresh"); assertTrue("Fresh" in s.contacts)
-        snapshot("local"); s.select("pm:Fresh"); assertTrue(s.contacts.isEmpty()); assertEquals("all", s.selected)
+        snapshot("local"); s.select("pm:Fresh"); assertTrue(s.contacts.isEmpty()); assertEquals("local", s.selected)
     }
 
     @Test fun `PM unread survives cache eviction and closing one contact leaves others unread`() {
-        snapshot("pm"); repeat(120) { live("pm", it, "Alex") }; live("pm", 120, "Bob"); live("pm", 120, "BOB")
+        snapshot("global", "pm"); repeat(120) { live("pm", it, "Alex") }; live("pm", 120, "Bob"); live("pm", 120, "BOB")
         assertEquals(100, s.lines("pm").size); assertEquals(120, s.unread("pm:ALEX")); assertEquals(121, s.unread("pm"))
         s.select("pm:bob"); s.accept(Packet.Message("pm", row(121, "BoB")), browsing = false)
         s.closeContact("BOB"); assertEquals("pm", s.selected); assertEquals(120, s.unread("pm")); assertEquals(0, s.unread("pm:bob"))
@@ -233,17 +235,17 @@ class ChatStateTest {
 
     @Test fun `stale confirmation cannot send a private draft after a throttled switch back`() {
         fun ack(name: String) = s.accept(Packet.State("pm", name, listOf(ch("pm")), true, true))
-        ack("Alex"); s.select("pm:Alex"); assertNull(s.pmBlock())
-        s.select("pm:Bob"); s.switchSent("pm:Bob")
-        s.select("pm:Alex") // No switchSent: the second request did not pass SendBudget.
-        assertEquals(ChatState.PmBlock.UNCONFIRMED, s.pmBlock())
-        ack("Bob"); assertEquals(ChatState.PmBlock.UNCONFIRMED, s.pmBlock())
-        s.switchSent("pm:Alex"); ack("Alex"); assertNull(s.pmBlock())
+        ack("Alex"); assertEquals("pm:Alex", s.selected); assertNull(s.sendBlock())
+        s.click("pm:Bob", { _, _, _ -> true })
+        s.click("pm:Alex", { _, _, _ -> false })
+        assertEquals(ChatState.SendBlock.RETRY, s.sendBlock())
+        ack("Bob"); assertEquals("pm:Alex", s.selected); assertNotNull(s.sendBlock())
+        s.click("pm:Alex", { _, _, _ -> true }); ack("Alex"); assertNull(s.sendBlock())
         s.accept(Packet.OnlinePlayers(emptyList(), true, true))
-        for (view in listOf("pm:Alex", "pm", "all")) {
-            s.select(view); assertEquals(ChatState.PmBlock.OFFLINE, s.pmBlock())
+        for (view in listOf("pm:Alex", "pm")) {
+            s.select(view); assertEquals(ChatState.SendBlock.OFFLINE, s.sendBlock())
         }
-        s.awaitSnapshot(); assertNull(s.pmBlock())
+        s.awaitSnapshot(); assertNull(s.sendBlock())
     }
 
     @Test fun `online roster commits complete bounded snapshots only`() {
@@ -264,6 +266,6 @@ class ChatStateTest {
         assertTrue(s.lines("global").size in 1..200); assertEquals("m3000", ids("global").last())
         repeat(3000) { live("global", it + 3001) }; assertTrue(s.lines("global").size <= 200); assertEquals("m6000", ids("global").last())
         history("global", true, false, 7000); s.reset(); snapshot("global"); history("global", false, true, 7001)
-        assertTrue(s.lines("all").isEmpty()); assertEquals(0, s.unread("global")); s.reset(); assertFalse(s.ready); assertEquals("all", s.selected)
+        assertTrue(s.lines("global").isEmpty()); assertEquals(0, s.unread("global")); s.reset(); assertFalse(s.ready); assertEquals("", s.selected)
     }
 }

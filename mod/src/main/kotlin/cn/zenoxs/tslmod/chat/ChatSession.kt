@@ -1,8 +1,8 @@
 package cn.zenoxs.tslmod.chat
 
 /** The play connection owns the conversation; replacing the client level does not start a session. */
-class ChatSession<C : Any>(private val clearView: () -> Unit) {
-    val state = ChatState()
+class ChatSession<C : Any>(hasDraft: () -> Boolean = { false }, private val clearView: () -> Unit) {
+    val state = ChatState(hasDraft)
     var budget = SendBudget()
         private set
     private var owner: C? = null

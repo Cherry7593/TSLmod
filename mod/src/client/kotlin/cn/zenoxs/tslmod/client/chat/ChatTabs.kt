@@ -1,7 +1,7 @@
 package cn.zenoxs.tslmod.client.chat
 
 import cn.zenoxs.tslmod.client.TslModClient
-import cn.zenoxs.tslmod.chat.PmPopup
+import cn.zenoxs.tslmod.client.mixin.chat.ChatScreenAccessor
 import cn.zenoxs.tslmod.chat.ChatCodec
 import cn.zenoxs.tslmod.chat.ChatHudPolicy
 import cn.zenoxs.tslmod.chat.ChatPassthrough
@@ -52,14 +52,14 @@ private class ChannelPayload(val bytes: ByteArray) : CustomPacketPayload {
 object ChatTabs {
     /** 非频道系统/指令消息透传：只听原版 ChatComponent 的入队，按协议指纹去重。 */
     private val passthrough = ChatPassthrough<GuiMessage>()
-    private val session = ChatSession<ClientPacketListener> {
+    private val session = ChatSession<ClientPacketListener>(::hasDraft) {
         ChatTabUi.closePopup()
         passthrough.reset()
         ChatTabView.reset()
     }
     val state get() = session.state
 
-    /** 已确认的系统透传行，最旧在前；只在具体频道分栏里混排，综合页签就是原版本身。 */
+    /** 已确认的系统透传行，最旧在前；只在公共频道分栏里混排。 */
     val systemLines: List<ChatPassthrough.Item<GuiMessage>> get() = passthrough.items
 
     private fun monotonicMillis() = System.nanoTime() / 1_000_000
@@ -153,13 +153,23 @@ object ChatTabs {
     private fun browsing(): Boolean =
         ChatHudPolicy.browsing(TslModClient.config.chat.tabsEnabled, chatOpen(), hudReading())
 
-    fun chatOpen(): Boolean {
+    private fun chatScreen(): ChatScreen? {
         val mc = Minecraft.getInstance()
         //? if >=26.2 {
-        return mc.gui.screen()?.javaClass == ChatScreen::class.java
+        val screen = mc.gui.screen()
         //?} else {
-        /*return mc.screen?.javaClass == ChatScreen::class.java
+        /*val screen = mc.screen
         *///?}
+        return screen?.takeIf { it.javaClass == ChatScreen::class.java } as? ChatScreen
+    }
+
+    fun chatOpen() = chatScreen() != null
+
+    private fun hasDraft(): Boolean {
+        if (!TslModClient.config.chat.tabsEnabled) return false
+        val screen = chatScreen() as? ChatScreenAccessor ?: return false
+        val text = screen.`tslmod$input`()?.value?.trimStart() ?: return false
+        return text.isNotEmpty() && !text.startsWith('/')
     }
 
     fun refreshOnline() {
@@ -172,24 +182,11 @@ object ChatTabs {
     }
 
     fun select(id: String) {
-        if (!state.ready) return
-        val target = id.takeIf { it.startsWith("pm:") }?.substringAfter(':')
-        if (target != null && !ChatCodec.validPlayer(target)) return
-        val refresh = id == state.selected
-        state.select(id)
+        state.click(id,
+            sendSwitch = { channel, peer, number -> send(ChatCodec.switchChannel(channel, peer, number)) },
+            requestHistory = { channel -> send(ChatCodec.requestHistory(channel), history = true) },
+        )
         ChatTabView.refresh()
-        if (id == "pm" || id == "all") return // Both are browse-only views.
-        if (target != null) {
-            if (state.selected.equals(id, ignoreCase = true) && state.isOnline(target) != false &&
-                state.channels.any { it.id == "pm" && it.canSpeak } && send(ChatCodec.switchChannel("pm", target))) state.switchSent(id)
-            return // Peer views never request channel history.
-        }
-        val channel = state.channels.find { it.id == id } ?: return
-        // Always send the latest click, even if it matches the last ACK: a different switch
-        // may already be in flight. Only a subsequent state can confirm the speaking target.
-        if (channel.canSpeak && send(ChatCodec.switchChannel(id))) state.switchSent(id)
-        // Initial history is pushed by the server. Only an explicit re-click requests a refresh.
-        if (refresh && !channel.muted) send(ChatCodec.requestHistory(id), history = true)
     }
 
     fun mute(id: String) {
@@ -198,8 +195,14 @@ object ChatTabs {
     }
 
     private fun send(bytes: ByteArray?, history: Boolean = false, online: Boolean = false): Boolean {
-        if (bytes == null || !ClientPlayNetworking.canSend(ChannelPayload.TYPE) || !session.budget.admit(System.nanoTime(), history, online)) return false
-        ClientPlayNetworking.send(ChannelPayload(bytes))
-        return true
+        if (bytes == null) return false
+        return try {
+            if (!ClientPlayNetworking.canSend(ChannelPayload.TYPE) || !session.budget.admit(System.nanoTime(), history, online)) return false
+            ClientPlayNetworking.send(ChannelPayload(bytes))
+            true
+        } catch (_: IllegalStateException) {
+            // The play connection can disappear between the availability check and dispatch.
+            false
+        }
     }
 }

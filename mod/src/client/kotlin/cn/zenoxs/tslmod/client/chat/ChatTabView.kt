@@ -28,15 +28,13 @@ import net.minecraft.client.GuiMessageTag
  * 聊天框打开时由 ChatScreenTabRouteMixin 把绘制、点击、悬停、滚动改接到它；合上聊天框且开启
  * “左下栏跟随当前频道”时，GuiChatHudRouteMixin 把左下角 HUD 也改画它（[routeHud]）。
  *
- * - `all` 页签、状态未就绪时一律是原版 ChatComponent，本类不改原版内容。
+ * - 没有可选频道或状态未就绪时使用原版 ChatComponent，本类不改原版内容。
  * - 分栏实例不经过 ChatListener / addMessage：不写 [CHAT] 日志、不触发旁白、不回灌原版聊天。
  * - 每条消息的 addedTime 取首次实时到达时的 tick（[ChatFadeTicks]）；纯历史行给已淡出的旧 tick，
  *   重建分栏不会把一屏旧消息弹到左下角。
  * - 只在客户端主线程调用。
  */
 object ChatTabView {
-    const val ALL = "all"
-
     /** 与原版 ChatComponent.MAX_CHAT_HISTORY 一致。 */
     private const val MAX_MESSAGES = 100
     private const val CACHE_SIZE = 1024
@@ -84,7 +82,7 @@ object ChatTabView {
     private fun refresh(forceRebuild: Boolean) {
         val state = ChatTabs.state
         val id = state.selected
-        if (!TslModClient.config.chat.tabsEnabled || !state.ready || id == ALL) {
+        if (!TslModClient.config.chat.tabsEnabled || !state.ready || id.isEmpty()) {
             clear()
             return
         }
@@ -109,7 +107,7 @@ object ChatTabView {
     fun route(vanilla: ChatComponent): ChatComponent {
         val state = ChatTabs.state
         val id = state.selected
-        if (!TslModClient.config.chat.tabsEnabled || !state.ready || id == ALL || !ChatTabs.chatOpen()) return vanilla
+        if (!TslModClient.config.chat.tabsEnabled || !state.ready || id.isEmpty() || !ChatTabs.chatOpen()) return vanilla
         if (id != shownTab) refresh()
         val chat = tab
         if (chat == null || id != shownTab) return vanilla
@@ -200,7 +198,7 @@ object ChatTabView {
     private fun message(entry: Entry): GuiMessage {
         val ticks = fade.addedTime(entry.id, guiTicks())
         val system = entry.system
-        val body = system?.content() ?: component(entry.id, entry.json) ?: Component.literal("[频道消息无法显示，请查看综合]")
+        val body = system?.content() ?: component(entry.id, entry.json) ?: Component.literal("[频道消息无法显示]")
         val content = if (TslModClient.config.chat.showTimestamps) Component.empty()
             .append(Component.literal(ChatCopyLayout.timestamp(entry.timestamp)).withStyle(ChatFormatting.GRAY))
             .append(body) else body

@@ -2,13 +2,19 @@ package cn.zenoxs.tslmod.chat
 
 /** 左下角聊天 HUD 跟随页签、系统消息归属、私聊滚轮与红点开关的判定，纯逻辑。 */
 object ChatHudPolicy {
-    const val ALL = "all"
     const val TOWN = "town"
     const val PM = "pm"
 
-    /** 合上聊天框时左下角是否改画当前分栏；`all`（综合）始终是原版。 */
+    /** Old servers label global 全服; it is still the only 综合 switch. */
+    fun tabLabel(channel: Channel): String = when (channel.id) {
+        "global" -> "综合"
+        PM -> "私聊"
+        else -> channel.label.ifBlank { channel.id }
+    }
+
+    /** 综合也是协议分栏；空目录时没有可跟随的页签。 */
     fun follows(tabsEnabled: Boolean, hudFollowsTab: Boolean, ready: Boolean, selected: String): Boolean =
-        tabsEnabled && hudFollowsTab && ready && selected != ALL
+        tabsEnabled && hudFollowsTab && ready && selected.isNotEmpty() && selected != "all"
 
     /** 玩家此刻能直接看到左下角的分栏：HUD 未隐藏（F1）、没有任何界面或加载遮罩盖着。 */
     fun hudReading(follows: Boolean, screenOpen: Boolean, overlayOpen: Boolean, hudHidden: Boolean): Boolean =
@@ -20,10 +26,10 @@ object ChatHudPolicy {
 
     /**
      * 具体分栏是否混入原版系统透传行（登录/离线/死亡/指令回执等）：
-     * 仅公共频道（全服、本服等）保留；小镇与私聊（含指定私聊对象）保持纯净聊天，`all` 走原版不经分栏合成。
+     * 仅公共频道（综合、旧服本服等）保留；小镇与私聊（含指定私聊对象）保持纯净聊天。
      */
     fun includesSystemLines(viewId: String): Boolean =
-        viewId != ALL && viewId != TOWN && viewId != PM && !viewId.startsWith("$PM:")
+        viewId.isNotEmpty() && viewId != "all" && viewId != TOWN && viewId != PM && !viewId.startsWith("$PM:")
 
     /**
      * 悬停私聊页签滚轮时计算下一个私聊视图：在「全部私聊（pm）」与各最近联系人间循环。

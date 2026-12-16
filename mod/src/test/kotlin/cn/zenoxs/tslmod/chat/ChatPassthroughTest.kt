@@ -26,6 +26,14 @@ class ChatPassthroughTest {
         assertNull(ChatPassthrough.stripTag("[只有标签]"))
     }
 
+    @Test fun `single public mirrors in either order leave only the system response`() {
+        proto("Alex: hi"); assertTrue(vanilla("[综合] Alex: hi"))
+        vanilla("余额: 10")
+        vanilla("【综合】Bob: hey"); proto("Bob: hey")
+        assertEquals(listOf("余额: 10"), ticks())
+        assertEquals(listOf("余额: 10"), shown())
+    }
+
     @Test fun `protocol first then vanilla mirror is consumed and never shown`() {
         proto("Alex: hi")
         assertTrue(vanilla("[全服] Alex: hi"))

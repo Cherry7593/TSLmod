@@ -16,7 +16,7 @@ import java.nio.ByteBuffer
 data class ChatLine(val messageId: String, val timestamp: Long, val senderName: String, val componentJson: String, val pmPeer: String? = null)
 data class Channel(val id: String, val label: String, val color: String, val muted: Boolean, val canSpeak: Boolean)
 sealed interface Packet {
-    data class State(val activeChannel: String, val pmTarget: String?, val channels: List<Channel>, val first: Boolean, val last: Boolean) : Packet
+    data class State(val activeChannel: String, val pmTarget: String?, val channels: List<Channel>, val first: Boolean, val last: Boolean, val switchId: Long? = null) : Packet
     data class OnlinePlayers(val players: List<String>, val first: Boolean, val last: Boolean) : Packet
     data class Message(val channel: String, val line: ChatLine) : Packet
     data class History(val channel: String, val messages: List<ChatLine>, val first: Boolean, val last: Boolean) : Packet
@@ -31,14 +31,24 @@ object ChatCodec {
     fun validPlayer(name: String) = player.matches(name)
     fun requestOnline() = request("request_online") {}
 
+    private const val CAPABILITY = "+single-public"
+
+    /** v1 has a closed schema. Advertise the capability only in the chat hello, not in Fabric metadata. */
     fun hello(version: String): ByteArray? {
-        if (version.length !in 1..64 || version.isBlank() || version.any(Char::isISOControl) || !validUnicode(version)) return null
-        return request("hello") { addProperty("modVersion", version) }
+        if (version.length !in 1..64 || version.any(Char::isISOControl) || !validUnicode(version)) return null
+        val base = version.removeSuffix(CAPABILITY).take(64 - CAPABILITY.length).dropLastWhile(Char::isHighSurrogate)
+        if (base.isBlank()) return null
+        return request("hello") { addProperty("modVersion", base + CAPABILITY) }
     }
 
-    fun switchChannel(id: String, target: String? = null): ByteArray? {
+    fun switchChannel(id: String, target: String? = null, switchId: Long? = null): ByteArray? {
         if (!validChannel(id) || (id == "pm") != (target != null) || (target != null && !player.matches(target))) return null
-        return request("switch_channel") { addProperty("channel", id); target?.let { addProperty("pmTarget", it) } }
+        if (switchId != null && switchId <= 0) return null
+        return request("switch_channel") {
+            addProperty("channel", id)
+            target?.let { addProperty("pmTarget", it) }
+            switchId?.let { addProperty("switchId", it) }
+        }
     }
 
     fun toggleMute(id: String, muted: Boolean): ByteArray? = if (!validChannel(id) || id == "pm") null else
@@ -62,7 +72,10 @@ object ChatCodec {
                 if (reader.peek() != JsonToken.END_DOCUMENT || root.number("v") != 1L) return null
                 when (root.string("type")) {
                     "state" -> {
-                        root.keys("v", "type", "activeChannel", "pmTarget", "channels", "first", "last")
+                        // Older servers use the original closed schema. Only send numbered switches after opt-in.
+                        val switchId = if (root.has("switchId")) root.number("switchId").also { require(it >= 0) } else null
+                        val fields = setOf("v", "type", "activeChannel", "pmTarget", "channels", "first", "last")
+                        require(root.keySet() == if (switchId == null) fields else fields + "switchId")
                         val active = root.id("activeChannel")
                         val target = if (root["pmTarget"].isJsonNull) null else root.player("pmTarget")
                         require((active == "pm") == (target != null))
@@ -71,7 +84,7 @@ object ChatCodec {
                             Channel(it.id("id"), it.string("label"), it.string("color"), it.bool("muted"), it.bool("canSpeak"))
                         }
                         require(channels.distinctBy(Channel::id).size == channels.size)
-                        Packet.State(active, target, channels, root.flag("first"), root.flag("last"))
+                        Packet.State(active, target, channels, root.flag("first"), root.flag("last"), switchId)
                     }
                     "online_players" -> {
                         root.keys("v", "type", "players", "first", "last")

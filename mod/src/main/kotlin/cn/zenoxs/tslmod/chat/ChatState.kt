@@ -1,12 +1,12 @@
 package cn.zenoxs.tslmod.chat
 
 /** Connection-local, owned by the client thread. Selection never changes the server's speaking channel. */
-class ChatState {
+class ChatState(private val hasDraft: () -> Boolean = { false }) {
     var ready = false
         private set
     var channels: List<Channel> = emptyList()
         private set
-    var selected = "all"
+    var selected = "" // No synthetic tab before the first catalog, or when it is empty.
         private set
     var activeChannel = "" // No speaking channel until a complete server snapshot.
         private set
@@ -43,23 +43,35 @@ class ChatState {
         private set
     fun isOnline(name: String): Boolean? = roster?.containsKey(name.lowercase())
 
-    private var pendingSwitch: String? = null // Last request actually put on the wire, not the last clicked view.
-    fun switchSent(id: String) { pendingSwitch = id }
+    // Old servers need ordered confirmation. With switchId a newer request supersedes even a lost one.
+    private class Switch(val view: String, val number: Long?)
+    private var sequence: Long? = null
+    private val pending = ArrayDeque<Switch>()
+    private var retryRequired = false
+    private val confirmed get() = pmTarget?.let { "pm:$it" } ?: activeChannel
 
-    enum class PmBlock(val label: String) { OFFLINE("离线"), UNCONFIRMED("未锁定") }
+    enum class SendBlock(val label: String) {
+        OFFLINE("离线"), UNCONFIRMED("未确认"), UNAVAILABLE("不可发言"), RETRY("请重试"), NO_PEER("请选择联系人")
+    }
 
-    /** Browsing a peer never licenses sending to the last public/PM target. Commands stay vanilla. */
-    fun pmBlock(): PmBlock? {
-        if (!ready) return null
-        val peer = selected.takeIf { it.startsWith("pm:") }?.substringAfter(':')
-        val target = peer ?: pmTarget ?: return null
-        if (isOnline(target) == false) return PmBlock.OFFLINE
-        if (peer != null && (pendingSwitch != null || !peer.equals(pmTarget, true) || channels.none { it.id == "pm" && it.canSpeak }))
-            return PmBlock.UNCONFIRMED
+    /** The target chip and Enter guard must agree, even after a failed switch back to the old ACK. */
+    fun sendBlock(): SendBlock? {
+        if (!ready) return if (retryRequired) SendBlock.RETRY else null
+        val id = selected.substringBefore(':')
+        val peer = if (id == "pm") selected.substringAfter(':', "").ifEmpty { pmTarget } else null
+        if (peer != null && isOnline(peer) == false) return SendBlock.OFFLINE
+        if (channels.none { it.id == id && it.canSpeak }) return SendBlock.UNAVAILABLE
+        if (retryRequired) return SendBlock.RETRY
+        if (pending.isNotEmpty() || pendingState != null) return SendBlock.UNCONFIRMED
+        if (id == "pm" && peer == null) return SendBlock.NO_PEER
+        if (id != activeChannel || !peer.equals(pmTarget, ignoreCase = true)) return SendBlock.UNCONFIRMED
         return null
     }
 
-    private class Snapshot(val active: String, val target: String?) {
+    fun blockSubmit(text: String, tabsEnabled: Boolean): Boolean =
+        (tabsEnabled || retryRequired || pending.isNotEmpty()) && !text.trimStart().startsWith('/') && sendBlock() != null
+
+    private class Snapshot(val active: String, val target: String?, val expected: Switch?, val number: Long?) {
         val rows = linkedMapOf<String, Channel>()
         var size = 0
     }
@@ -74,7 +86,7 @@ class ChatState {
     fun accept(packet: Packet, browsing: Boolean = true, self: String? = null, plainText: (ChatLine) -> String? = { null }) {
         when (packet) {
             is Packet.OnlinePlayers -> if (ready) acceptOnline(packet) // Also feeds @ completion on servers without PM.
-            is Packet.State -> acceptState(packet)
+            is Packet.State -> acceptState(packet, browsing)
             is Packet.Message -> if (subscribed(packet.channel)) acceptLive(packet.channel, packet.line, browsing, self, plainText)
             is Packet.History -> if (packet.channel != "pm" && subscribed(packet.channel)) acceptHistory(packet)
         }
@@ -82,10 +94,10 @@ class ChatState {
 
     private fun subscribed(id: String) = ready && channels.any { it.id == id && !it.muted }
 
-    private fun acceptState(p: Packet.State) {
-        val batch = if (p.first) Snapshot(p.activeChannel, p.pmTarget) else pendingState ?: return
+    private fun acceptState(p: Packet.State, browsing: Boolean) {
+        val batch = if (p.first) Snapshot(p.activeChannel, p.pmTarget, pending.firstOrNull(), p.switchId) else pendingState ?: return
         pendingState = null // A mismatched or invalid continuation aborts only the unpublished batch.
-        if (batch.active != p.activeChannel || batch.target != p.pmTarget) return
+        if (batch.active != p.activeChannel || batch.target != p.pmTarget || batch.number != p.switchId) return
         for (ch in p.channels) {
             // Bound fragmented metadata, even if last never arrives; no channel-name or four-row limit.
             batch.size += 64 + ch.id.length + ch.label.length + ch.color.length
@@ -93,18 +105,35 @@ class ChatState {
         }
         if (!p.last) { pendingState = batch; return }
 
+        if (p.switchId != null) sequence = maxOf(sequence ?: 0, p.switchId)
         val hadPm = channels.any { it.id == "pm" }
+        val previous = confirmed
+        val hadActive = channels.any { it.id == activeChannel }
         channels = batch.rows.values.toList(); activeChannel = p.activeChannel; pmTarget = p.pmTarget; ready = true
-        val confirmed = pmTarget?.let { "pm:$it" } ?: activeChannel
         val allowed = batch.rows.keys
-        if (confirmed.equals(pendingSwitch, true) || pendingSwitch?.substringBefore(':') !in allowed) pendingSwitch = null
         visible.keys.retainAll(allowed)
         if ("pm" !in allowed) pmBuckets.clear()
         mentions.keys.removeIf { batch.rows[it]?.muted != false }
         publicMentions.forEach { (id, ids) -> if (batch.rows[id]?.muted != false) ids.clear() }
         pendingHistory.keys.removeIf { batch.rows[it]?.muted != false }
         if (hadPm && "pm" !in allowed) { peers.clear(); contacts = emptyList(); pmUnread.clear(); clearRoster() }
-        if (selected != "all" && selected.substringBefore(':') !in allowed) selected = "all" // Fallback is not an explicit read of other channels.
+        val changed = !hadActive || !previous.equals(confirmed, true)
+        // Never redirect a draft already being composed, e.g. a PM when the server returns to global.
+        if (hadActive && changed && pending.isEmpty() && hasDraft()) retryRequired = true
+        val switching = pending.isNotEmpty() || retryRequired
+        // A snapshot already in progress at click time cannot acknowledge the new request.
+        if (batch.expected != null && batch.expected === pending.firstOrNull() && batch.expected.number == p.switchId &&
+            activeChannel in allowed && confirmed.equals(batch.expected.view, true)) pending.removeFirst()
+        if (pending.removeAll { it.view.substringBefore(':') !in allowed }) retryRequired = true
+
+        // Follow server commands, but never replace a newer click with an intermediate ACK.
+        if (!switching && activeChannel in allowed && (changed || selected.substringBefore(':') !in allowed)) {
+            selected = pmTarget?.let { "pm:${remember(it).name}" } ?: activeChannel
+            if (browsing) markSelectedRead()
+        } else if (selected.substringBefore(':') !in allowed) {
+            // A fallback is only a view, never evidence that the server switched to it.
+            selected = if ("global" in allowed) "global" else allowed.firstOrNull().orEmpty()
+        }
     }
 
     private fun acceptLive(id: String, line: ChatLine, browsing: Boolean, self: String?, plainText: (ChatLine) -> String?) {
@@ -114,7 +143,7 @@ class ChatState {
         val mirror = other?.let { visible[it]?.get(line.messageId) }
         val viewing = browsing && matches(selected, id, line)
         val previous = buffer?.get(line.messageId)
-        if (viewing && selected != "all" && other != null) {
+        if (viewing && other != null) {
             markRead(id, line.messageId)
             markRead(other, line.messageId)
         }
@@ -123,9 +152,9 @@ class ChatState {
             if (!previous.live) buffer[line.messageId] = previous.copy(line = line, live = true)
             return
         }
-        // 综合浏览保留频道红点，但不产生 @ 提醒。已读的公屏副本也不重新提醒。
-        val unread = (!viewing || selected == "all") && mirror?.unread != false
-        if (id != "pm" && unread && !viewing && self != null && !self.equals(line.senderName, true) &&
+        // A legacy global/local mirror of an already read line must not alert again.
+        val unread = !viewing && mirror?.unread != false
+        if (id != "pm" && unread && self != null && !self.equals(line.senderName, true) &&
             plainText(line)?.let { ChatMentions.contains(it, self) } == true) {
             publicMentions[id]?.add(line.messageId) ?: mentions.merge(id, 1, Int::plus)
         }
@@ -207,12 +236,10 @@ class ChatState {
         publicMentions[p.channel]?.retainAll(visible.getValue(p.channel).keys)
     }
 
-    private fun matches(view: String, channel: String, line: ChatLine) = view == "all" || view == channel ||
+    private fun matches(view: String, channel: String, line: ChatLine) = view == channel ||
         (channel == "pm" && view.startsWith("pm:") && line.pmPeer?.equals(view.substringAfter(':'), ignoreCase = true) == true)
 
     private fun entries(id: String): Sequence<Entry> = when {
-        id == "all" -> visible.values.asSequence().flatMap { it.values.asSequence() }.distinctBy { it.line.messageId } +
-            pmBuckets.values.asSequence().flatMap { it.values.asSequence() }
         id == "pm" -> pmBuckets.values.asSequence().flatMap { it.values.asSequence() }
         id.startsWith("pm:") -> pmBuckets[id.substringAfter(':').lowercase()]?.values?.asSequence() ?: emptySequence()
         else -> visible[id]?.values?.asSequence() ?: emptySequence()
@@ -223,7 +250,6 @@ class ChatState {
         return if (id == "pm" && sorted.size > LIMIT) sorted.subList(sorted.size - LIMIT, sorted.size) else sorted
     }
     fun unread(id: String): Int = when {
-        id == "all" -> 0
         id == "pm" -> pmUnread.values.sum()
         id.startsWith("pm:") -> pmUnread[id.substringAfter(':').lowercase()] ?: 0
         else -> visible[id]?.values?.count { it.unread } ?: 0
@@ -235,11 +261,11 @@ class ChatState {
     }
 
     fun markSelectedRead() {
-        if (selected == "all") clearMentions() else mentions.remove(selected)
+        mentions.remove(selected)
         when {
             selected == "pm" -> pmUnread.clear()
             selected.startsWith("pm:") -> pmUnread.remove(selected.substringAfter(':').lowercase())
-            selected != "all" -> {
+            else -> {
                 val rows = visible[selected] ?: return
                 val other = counterpart(selected)
                 for (messageId in rows.keys) {
@@ -253,16 +279,44 @@ class ChatState {
     fun discardPartial() { pendingState = null; pendingHistory.clear(); pendingRoster = null }
 
     /** A valid peer can be opened before its first private message arrives. */
-    fun select(id: String) {
+    internal fun select(id: String): Boolean {
+        val channelId = id.substringBefore(':')
+        if (!ready || channels.none { it.id == channelId }) return false
         selected = if (id.startsWith("pm:")) {
             val name = id.substringAfter(':')
-            if (!ready || channels.none { it.id == "pm" } || !ChatCodec.validPlayer(name)) return
+            if (!ChatCodec.validPlayer(name)) return false
             "pm:${remember(name).name}"
         } else {
-            if (id != "all" && channels.none { it.id == id }) return
+            if (':' in id) return false
             id
         }
         markSelectedRead()
+        return true
+    }
+
+    fun click(id: String, sendSwitch: (String, String?, Long?) -> Boolean, requestHistory: (String) -> Unit = {}) {
+        val refresh = id == selected
+        if (!select(id)) {
+            // A stale public click after catalog revocation must not leave the previous PM writable.
+            if (ready && id == "global") retryRequired = true
+            return
+        }
+        if (id == "pm") return // The private inbox has no switch or history request.
+        val channelId = id.substringBefore(':')
+        val channel = channels.first { it.id == channelId }
+        val peer = if (channelId == "pm") selected.substringAfter(':') else null
+        retryRequired = true
+        val number = sequence?.plus(1)
+        if (channel.canSpeak && (peer == null || isOnline(peer) != false) && pending.size < SWITCH_LIMIT &&
+            sendSwitch(channel.id, peer, number)) {
+            if (number != null) {
+                sequence = number
+                pending.clear()
+            }
+            pending.addLast(Switch(selected, number))
+            retryRequired = false
+        }
+        if (refresh && peer == null && !channel.muted) requestHistory(channel.id)
     }
 
     private fun clearMentions() {
@@ -271,17 +325,19 @@ class ChatState {
     }
 
     fun awaitSnapshot() {
-        ready = false; pendingSwitch = null; clearRoster(); clearMentions()
+        retryRequired = retryRequired || pending.isNotEmpty()
+        ready = false; sequence = null; pending.clear(); clearRoster(); clearMentions()
         discardPartial()
     }
 
     fun reset() {
         awaitSnapshot(); visible.clear(); pmBuckets.clear(); channels = emptyList()
         peers.clear(); contacts = emptyList(); pmUnread.clear()
-        selected = "all"; activeChannel = ""; pmTarget = null
+        selected = ""; activeChannel = ""; pmTarget = null; retryRequired = false
     }
 
     private companion object {
+        const val SWITCH_LIMIT = 64
         const val LIMIT = 100
         const val PM_BUCKET_LIMIT = 64
         const val SNAPSHOT_BUDGET = 1 shl 20 // Aggregate metadata units; see acceptState.

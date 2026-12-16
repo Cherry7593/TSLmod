@@ -61,8 +61,8 @@ class ChatSessionTest {
         assertTrue(state.contacts.isNotEmpty()); assertNotNull(state.onlinePlayers)
         session.join(b, ::hello)
         assertTrue(state.contacts.isEmpty()); assertNull(state.onlinePlayers)
-        assertFalse(state.ready); assertEquals("all", state.selected); assertNull(state.pmTarget)
-        assertNull(state.recentPeer); assertTrue(state.channels.isEmpty()); assertTrue(state.lines("all").isEmpty())
+        assertFalse(state.ready); assertEquals("", state.selected); assertNull(state.pmTarget)
+        assertNull(state.recentPeer); assertTrue(state.channels.isEmpty()); assertTrue(state.lines("pm").isEmpty())
         assertEquals(0, state.unread("pm")); assertEquals(2, hellos)
         session.register(a, ::hello); session.unregister(a); session.disconnect(a); receive(a, snapshot)
         assertFalse(state.ready); assertEquals(2, viewResets); assertTrue(session.receivingFrom(b))
@@ -72,7 +72,7 @@ class ChatSessionTest {
         assertTrue(state.contacts.isNotEmpty()); assertNotNull(state.onlinePlayers)
         session.disconnect(b)
         assertTrue(state.contacts.isEmpty()); assertNull(state.onlinePlayers)
-        assertFalse(state.ready); assertTrue(state.lines("all").isEmpty()); assertFalse(session.receivingFrom(b))
+        assertFalse(state.ready); assertTrue(state.lines("local").isEmpty()); assertFalse(session.receivingFrom(b))
         session.register(b, ::hello); assertEquals(2, hellos); assertEquals(3, viewResets)
     }
 
@@ -85,7 +85,7 @@ class ChatSessionTest {
         receive(old, catalog("party_1")); receive(old, Packet.Message("trade", line(3)))
         receive(next, Packet.History("trade", listOf(line(4)), false, true))
         assertEquals(listOf("mini-game", "trade"), state.channels.map(Channel::id)); assertEquals("mini-game", state.activeChannel)
-        assertEquals("all", state.selected); assertTrue(state.lines("trade").isEmpty()); assertEquals(0, state.unread("party_1"))
+        assertEquals("mini-game", state.selected); assertTrue(state.lines("trade").isEmpty()); assertEquals(0, state.unread("party_1"))
         state.select("mini-game"); receive(next, Packet.Message("trade", line(5)))
         assertEquals(1, state.unread("trade")); assertEquals(listOf(line(5)), state.lines("trade"))
     }

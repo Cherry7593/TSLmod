@@ -36,8 +36,9 @@ class ChatMentionsTest {
         s.accept(Packet.History("one", listOf(line.copy(messageId = "history")), true, true)); send("one", "history")
         assertEquals(2, s.totalMentions); assertEquals(1, s.mentionCount("one")); s.select("one"); assertEquals(1, s.totalMentions)
         send("one", "seen2", true); send("one", "closed"); assertEquals(2, s.totalMentions)
-        snapshot("two"); assertEquals("all", s.selected); assertEquals(1, s.totalMentions)
-        s.select("all"); assertEquals(0, s.totalMentions)
+        snapshot("two"); assertEquals("two", s.selected); assertEquals(1, s.totalMentions)
+        assertFalse(s.select("all")); assertEquals(1, s.totalMentions)
+        s.select("two"); assertEquals(0, s.totalMentions)
         send("two", "new"); s.awaitSnapshot(); assertEquals(0, s.totalMentions)
         snapshot("one"); send("one", "after-register"); s.reset(); assertEquals(0, s.totalMentions)
     }

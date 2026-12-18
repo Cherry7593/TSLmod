@@ -13,6 +13,8 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.components.ChatComponent
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.ComponentSerialization
+import net.minecraft.network.chat.contents.ObjectContents
+import net.minecraft.network.chat.contents.TranslatableContents
 import net.minecraft.resources.RegistryOps
 //? if >=26.1 {
 import net.minecraft.client.multiplayer.chat.GuiMessage
@@ -216,9 +218,50 @@ object ChatTabView {
         *///?}
     }
 
+    private val zeroWidth = Regex("[\\u200B-\\u200D\\uFEFF]")
+
     fun plainText(line: ChatLine): String? = component(line.messageId, line.componentJson)?.plainOrNull()
 
-    private fun Component.plainOrNull(): String? = try { string } catch (_: RuntimeException) { null }
+    fun plainText(component: Component): String? = component.plainOrNull()
+
+    private fun Component.plainOrNull(): String? = try {
+        val raw = if (hasObjectContents(this)) stripObjectContents(this).string else string
+        if (zeroWidth.containsMatchIn(raw)) raw.replace(zeroWidth, "") else raw
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    private fun hasObjectContents(component: Component): Boolean {
+        val contents = component.contents
+        if (contents is ObjectContents) return true
+        if (contents is TranslatableContents && contents.args.any { it is Component && hasObjectContents(it) }) return true
+        return component.siblings.any(::hasObjectContents)
+    }
+
+    /** 剥离内嵌图像对象（如 Chat Heads 插入的 PlayerSprite），保留纯文本与翻译参数，避免干扰去重与复制。 */
+    private fun stripObjectContents(component: Component): Component {
+        val contents = component.contents
+        val base = when (contents) {
+            is ObjectContents -> Component.empty()
+            is TranslatableContents -> {
+                val args = contents.args
+                if (args.any { it is Component && hasObjectContents(it) }) {
+                    val clean = Array<Any>(args.size) { i ->
+                        val arg = args[i]
+                        if (arg is Component) stripObjectContents(arg) else arg
+                    }
+                    Component.translatableWithFallback(contents.key, contents.fallback, *clean)
+                } else {
+                    component.plainCopy()
+                }
+            }
+            else -> component.plainCopy()
+        }.withStyle(component.style)
+        for (sibling in component.siblings) {
+            base.append(stripObjectContents(sibling))
+        }
+        return base
+    }
 
     internal fun copyBody(chat: ChatComponent, message: GuiMessage): String? {
         if (chat !== tab) return message.content().plainOrNull()

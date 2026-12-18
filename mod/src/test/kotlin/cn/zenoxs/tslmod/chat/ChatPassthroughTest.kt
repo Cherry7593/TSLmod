@@ -1,5 +1,9 @@
 package cn.zenoxs.tslmod.chat
 
+import cn.zenoxs.tslmod.client.chat.ChatTabView
+import net.minecraft.network.chat.Component
+import net.minecraft.network.chat.contents.objects.AtlasSprite
+import net.minecraft.resources.Identifier
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -149,5 +153,31 @@ class ChatPassthroughTest {
         assertTrue(shown().isEmpty()); assertEquals(0, p.pendingCount)
         assertFalse(vanilla("Hal: x")) // 旧连接的协议指纹不再生效
         assertEquals(ChatPassthrough.ID_PREFIX + "0", ticks().let { p.items.single().id })
+    }
+
+    @Test fun `inline object components such as chat heads do not break mirror deduplication`() {
+        val head = Component.`object`(AtlasSprite(AtlasSprite.DEFAULT_ATLAS, Identifier.parse("minecraft:item/apple")))
+        val beforeName = Component.literal("[生存] 『清凝序』 ")
+            .append(head.copy())
+            .append(Component.literal("ArtlessLove > 你好"))
+        val wrappedHead = head.copy().append(Component.literal("[生存] ArtlessLove > 你好"))
+        val translatable = Component.translatableWithFallback(
+            "chat.type.text",
+            "<%s> %s",
+            Component.empty().append(head.copy()).append(Component.literal(" \u200BArtlessLove")),
+            Component.literal("你好"),
+        )
+
+        assertEquals("[生存] 『清凝序』 ArtlessLove > 你好", ChatTabView.plainText(beforeName))
+        assertEquals("[生存] ArtlessLove > 你好", ChatTabView.plainText(wrappedHead))
+        assertEquals("< ArtlessLove> 你好", ChatTabView.plainText(translatable))
+
+        proto("『清凝序』 ArtlessLove > 你好")
+        assertTrue(vanilla(ChatTabView.plainText(beforeName)!!))
+        assertTrue(ticks(4).isEmpty()); assertTrue(shown().isEmpty())
+
+        proto("ArtlessLove > 你好")
+        assertTrue(vanilla(ChatTabView.plainText(wrappedHead)!!))
+        assertTrue(ticks(4).isEmpty()); assertTrue(shown().isEmpty())
     }
 }

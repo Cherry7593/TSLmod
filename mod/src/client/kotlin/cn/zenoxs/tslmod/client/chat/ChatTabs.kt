@@ -121,7 +121,7 @@ object ChatTabs {
     @JvmStatic
     fun onVanillaMessage(chat: ChatComponent, message: GuiMessage) {
         if (!state.ready || !ChatTabView.isVanilla(chat)) return
-        val text = try { message.content().string } catch (_: RuntimeException) { return }
+        val text = ChatTabView.plainText(message.content()) ?: return
         passthrough.vanillaMessage(text, message, monotonicMillis(), System.currentTimeMillis())
     }
 

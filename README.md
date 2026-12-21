@@ -2,7 +2,7 @@
 
 # TSLmod
 
-TSL 服务器官方 Fabric 客户端主模组，采用分模块架构，按服务端协议按需启用各功能，不干扰原版单人或其他服务器。模组内置对应 Minecraft 版本的 **YuiRoad 2.0.2** 与 **YuiMorph 0.5.0**（无需另装 YuiRoad、YuiMorph 或它们的 `protocol` 包），并在服务端宣告对应协议后启用聊天页签与信标核心工作台。
+TSL 服务器官方 Fabric 客户端主模组，采用分模块架构，按服务端协议按需启用各功能，不干扰原版单人或其他服务器。`0.3.0` 内置对应 Minecraft 版本的 **YuiRoad 2.0.2**、**YuiMorph 0.5.0**、**TobysCamera 0.2.15**、**Chord 0.8.1** 与 **Mcedia / McediaTV 1.4.9**（轻量按需解码库模式，首次看电视自动从 TSL 镜像下载对应系统 FFmpeg 运行库），并在服务端宣告对应协议后启用聊天页签、信标核心工作台、Xaero 世界地图同步与游戏内社区。
 
 ## 安装
 

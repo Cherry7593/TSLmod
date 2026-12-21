@@ -4,6 +4,7 @@ import cn.zenoxs.tslmod.TslModConfig
 import cn.zenoxs.tslmod.client.beacon.BeaconModule
 import cn.zenoxs.tslmod.client.chat.ChatModule
 import cn.zenoxs.tslmod.client.community.CommunityModule
+import cn.zenoxs.tslmod.client.compat.BundledModsCompatModule
 import cn.zenoxs.tslmod.client.xaero.XaeroSyncModule
 import java.io.IOException
 import java.nio.file.Path
@@ -20,6 +21,7 @@ object TslModClient : ClientModInitializer {
         BeaconModule,
         XaeroSyncModule,
         CommunityModule,
+        BundledModsCompatModule,
     )
 
     var config = TslModConfig()

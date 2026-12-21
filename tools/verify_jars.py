@@ -25,6 +25,7 @@ class BundledMod:
     mc_strategy: str = "exact"
     protocol_mode: str = "required"
     version_mode: str = "artifact"
+    jar_layout: str = "version_mc"
 
     @property
     def repo_name(self):
@@ -50,6 +51,8 @@ class BundledMod:
         return self.artifact_version(mc)
 
     def jar_name(self, mc):
+        if self.jar_layout == "mc_version":
+            return f"{self.artifact}-{self.mc_prefix}{self.target_mc(mc)}-{self.version}.jar"
         return f"{self.artifact}-{self.artifact_version(mc)}.jar"
 
 
@@ -70,14 +73,16 @@ def load_bundled_mods(path=Path("gradle/bundled-mods.tsv")):
         mc_strategy = cols[8] if len(cols) > 8 and cols[8] else "exact"
         protocol_mode = cols[9] if len(cols) > 9 and cols[9] else "required"
         version_mode = cols[10] if len(cols) > 10 and cols[10] else "artifact"
+        jar_layout = cols[11] if len(cols) > 11 and cols[11] else "version_mc"
         check(mod_id and mod_id not in seen, f"{path}: 重复或空 mod id {mod_id!r}")
         check(mc_dep_mode in ("exact", "any"), f"{path}: 未知 mc_dep_mode {mc_dep_mode!r}")
         check(mc_strategy in ("exact", "minor", "universal"), f"{path}: 未知 mc_strategy {mc_strategy!r}")
         check(protocol_mode in ("required", "none"), f"{path}: 未知 protocol_mode {protocol_mode!r}")
         check(version_mode in ("artifact", "base"), f"{path}: 未知 version_mode {version_mode!r}")
+        check(jar_layout in ("version_mc", "mc_version"), f"{path}: 未知 jar_layout {jar_layout!r}")
         seen.add(mod_id)
         mods.append(BundledMod(mod_id, repo, version, group, artifact, mc_prefix, mc_dep_mode,
-                               mc_strategy, protocol_mode, version_mode))
+                               mc_strategy, protocol_mode, version_mode, jar_layout))
     check(mods, f"{path}: 清单不能为空")
     return mods
 

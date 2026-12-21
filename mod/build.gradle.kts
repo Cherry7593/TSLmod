@@ -41,6 +41,7 @@ data class BundledMod(
     val artifact: String,
     val mcPrefix: String,
     val mcStrategy: String,
+    val jarLayout: String,
 ) {
     val repoName: String get() = repo.substringAfter('/')
     val targetMc: String
@@ -58,7 +59,11 @@ data class BundledMod(
         }
     val artifactVersion: String
         get() = if (mcStrategy == "universal") version else "$version+${mcPrefix}$targetMc"
-    val jarName: String get() = "$artifact-$artifactVersion.jar"
+    val jarName: String
+        get() = when (jarLayout) {
+            "mc_version" -> "$artifact-${mcPrefix}$targetMc-$version.jar"
+            else -> "$artifact-$artifactVersion.jar"
+        }
 }
 
 val bundledMods = rootProject.file("gradle/bundled-mods.tsv").readLines()
@@ -67,7 +72,9 @@ val bundledMods = rootProject.file("gradle/bundled-mods.tsv").readLines()
         val cols = line.split('\t')
         require(cols.size >= 7) { "gradle/bundled-mods.tsv 格式有误：$line" }
         val mcStrategy = cols.getOrNull(8)?.takeIf { it.isNotBlank() } ?: "exact"
-        BundledMod(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], mcStrategy)
+        val jarLayout = cols.getOrNull(11)?.takeIf { it.isNotBlank() } ?: "version_mc"
+        require(jarLayout == "version_mc" || jarLayout == "mc_version") { "未知 jar_layout：$jarLayout ($line)" }
+        BundledMod(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], mcStrategy, jarLayout)
     }
 
 val offline = gradle.startParameter.isOffline

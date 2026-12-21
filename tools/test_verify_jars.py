@@ -95,7 +95,8 @@ class VerifyTest(unittest.TestCase):
         manifest = Path('bundled-mods-ext.tsv')
         manifest.write_text(
             'tobyscamera\ttobyprime/TobysCamera\t0.2.15\tdev.tobyscamera\ttobyscamera\tmc\tany\t\tminor\tnone\tbase\n'
-            'mcedia_core_runtime\ttobyprime/Mcedia\t1.3.4\ttop.tobyprime\tmcedia-core-runtime\t\tany\t\tuniversal\tnone\tbase\n',
+            'mcedia_core_runtime\ttobyprime/Mcedia\t1.3.4\ttop.tobyprime\tmcedia-core-runtime\t\tany\t\tuniversal\tnone\tbase\n'
+            'chord\ttobyprime/Chord\t0.8.1\tchord\tchord-fabric\tmc\tany\t\texact\tnone\tbase\tmc_version\n',
             encoding='utf-8',
         )
         mods = load_bundled_mods(manifest)
@@ -104,6 +105,8 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(mods[0].expected_mod_version('26.1.2'), '0.2.15')
         self.assertEqual(mods[1].jar_name('26.1.2'), 'mcedia-core-runtime-1.3.4.jar')
         self.assertEqual(mods[1].expected_mod_version('26.1.2'), '1.3.4')
+        self.assertEqual(mods[2].jar_name('26.3'), 'chord-fabric-mc26.3-0.8.1.jar')
+        self.assertEqual(mods[2].expected_mod_version('26.3'), '0.8.1')
         ver, _, jar_dir = parse_args(['0.3.0', '--jar-dir', '/staged'], mods)
         self.assertEqual(ver, '0.3.0')
         self.assertEqual(jar_dir, Path('/staged'))

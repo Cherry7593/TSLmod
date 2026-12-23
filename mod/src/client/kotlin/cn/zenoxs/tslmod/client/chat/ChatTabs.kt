@@ -52,6 +52,8 @@ private class ChannelPayload(val bytes: ByteArray) : CustomPacketPayload {
 object ChatTabs {
     /** 非频道系统/指令消息透传：只听原版 ChatComponent 的入队，按协议指纹去重。 */
     private val passthrough = ChatPassthrough<GuiMessage>()
+    /** 已显示的频道行刚配对到原版消息，等 tick 末再刷新：此刻还在原版 addMessage 里，重建会打乱其他 Mod 的入队状态。 */
+    private var mirrorsChanged = false
     private val session = ChatSession<ClientPacketListener>(::hasDraft) {
         ChatTabUi.closePopup()
         passthrough.reset()
@@ -61,6 +63,9 @@ object ChatTabs {
 
     /** 已确认的系统透传行，最旧在前；只在公共频道分栏里混排。 */
     val systemLines: List<ChatPassthrough.Item<GuiMessage>> get() = passthrough.items
+
+    /** 频道消息对应的原版消息（已含其他 Mod 的改写）；没有时显示协议原文。 */
+    fun mirror(messageId: String): GuiMessage? = passthrough.mirror(messageId)
 
     private fun monotonicMillis() = System.nanoTime() / 1_000_000
 
@@ -82,8 +87,8 @@ object ChatTabs {
                         // 记下首次实时到达的 tick；登记协议指纹，供原版镜像去重。
                         ChatTabView.arrived(packet.line.messageId)
                         // 返回 true：撤回了误透传副本，或首次校时重排了系统行。
-                        systemChanged = passthrough.channelMessage(ChatTabView.plainText(packet.line), packet.line.timestamp,
-                            monotonicMillis(), System.currentTimeMillis())
+                        systemChanged = passthrough.channelMessage(packet.line.messageId, ChatTabView.plainText(packet.line),
+                            packet.line.timestamp, monotonicMillis(), System.currentTimeMillis())
                     }
                     val browsing = browsing()
                     session.accept(packet, browsing, ctx.client().user.name, ChatTabView::plainText, ::refreshOnline)
@@ -108,9 +113,10 @@ object ChatTabs {
         // 待定缓冲到期仍未配对到协议包：确认为系统消息，立刻以实时 tick 显示在支持系统透传的当前分栏。
         ClientTickEvents.END_CLIENT_TICK.register { _ ->
             val flushed = passthrough.tick(monotonicMillis())
-            if (flushed.isEmpty()) return@register
             flushed.forEach { ChatTabView.arrived(it.id) }
-            if (ChatHudPolicy.includesSystemLines(state.selected) && (chatOpen() || hudFollows())) ChatTabView.refresh()
+            val changed = mirrorsChanged || (flushed.isNotEmpty() && ChatHudPolicy.includesSystemLines(state.selected))
+            mirrorsChanged = false
+            if (changed && (chatOpen() || hudFollows())) ChatTabView.refresh()
         }
     }
 
@@ -122,15 +128,14 @@ object ChatTabs {
     fun onVanillaMessage(chat: ChatComponent, message: GuiMessage) {
         if (!state.ready || !ChatTabView.isVanilla(chat)) return
         val text = ChatTabView.plainText(message.content()) ?: return
-        passthrough.vanillaMessage(text, message, monotonicMillis(), System.currentTimeMillis())
+        if (passthrough.vanillaMessage(text, message, monotonicMillis(), System.currentTimeMillis())) mirrorsChanged = true
     }
 
-    /** 原版按签名删除玩家消息（举报/撤回）：同步撤掉透传副本，分栏不再保留已删除的原文。 */
+    /** 原版按签名删除玩家消息（举报/撤回）：同步撤掉透传副本，借用它的频道行退回协议原文。 */
     @JvmStatic
     fun onVanillaDelete(chat: ChatComponent, signature: MessageSignature) {
         if (!state.ready || !ChatTabView.isVanilla(chat)) return
-        if (passthrough.retract { it.signature() == signature } &&
-            ChatHudPolicy.includesSystemLines(state.selected) && (chatOpen() || hudFollows())) ChatTabView.refresh()
+        if (passthrough.retract { it.signature() == signature } && (chatOpen() || hudFollows())) ChatTabView.refresh()
     }
 
     /** 合上聊天框时左下角是否改画当前分栏。 */

@@ -5,6 +5,7 @@ import cn.zenoxs.tslmod.chat.ChatCopyLayout
 import cn.zenoxs.tslmod.chat.ChatFadeTicks
 import cn.zenoxs.tslmod.chat.ChatHudPolicy
 import cn.zenoxs.tslmod.chat.ChatLine
+import cn.zenoxs.tslmod.chat.ChatPassthrough
 import cn.zenoxs.tslmod.client.mixin.chat.ChatComponentTabAccessor
 import net.minecraft.ChatFormatting
 import com.google.gson.JsonParser
@@ -30,6 +31,7 @@ import net.minecraft.client.GuiMessageTag
  * 聊天框打开时由 ChatScreenTabRouteMixin 把绘制、点击、悬停、滚动改接到它；合上聊天框且开启
  * “左下栏跟随当前频道”时，GuiChatHudRouteMixin 把左下角 HUD 也改画它（[routeHud]）。
  *
+ * - 频道行配对到原版消息时借用其内容显示（保留其他 Mod 加的头像、时间戳、高亮），否则显示协议原文。
  * - 没有可选频道或状态未就绪时使用原版 ChatComponent，本类不改原版内容。
  * - 分栏实例不经过 ChatListener / addMessage：不写 [CHAT] 日志、不触发旁白、不回灌原版聊天。
  * - 每条消息的 addedTime 取首次实时到达时的 tick（[ChatFadeTicks]）；纯历史行给已淡出的旧 tick，
@@ -41,9 +43,16 @@ object ChatTabView {
     private const val MAX_MESSAGES = 100
     private const val CACHE_SIZE = 1024
 
-    /** [system] 非空时是原版透传来的系统行（保留原样式）；相等只比较 id 与原文。 */
-    private class Entry(val id: String, val json: String, val timestamp: Long, val system: GuiMessage? = null) {
-        override fun equals(other: Any?) = other is Entry && other.id == id && other.json == json
+    /**
+     * [system] 非空时是原版透传来的系统行（保留原样式）；[mirror] 非空时是频道行借用的原版消息。
+     * 相等比较 id、原文与借用的实例：已显示的行后来才配对或解绑时，[appendFrom] 会要求重建。
+     */
+    private class Entry(
+        val id: String, val json: String, val timestamp: Long,
+        val system: GuiMessage? = null, val mirror: GuiMessage? = null,
+    ) {
+        override fun equals(other: Any?) =
+            other is Entry && other.id == id && other.json == json && other.mirror === mirror
         override fun hashCode() = id.hashCode() * 31 + json.hashCode()
     }
 
@@ -88,7 +97,7 @@ object ChatTabView {
             clear()
             return
         }
-        val lines = state.lines(id).map { Entry(it.messageId, it.componentJson, it.timestamp) }
+        val lines = state.lines(id).map { Entry(it.messageId, it.componentJson, it.timestamp, mirror = ChatTabs.mirror(it.messageId)) }
         val system = if (ChatHudPolicy.includesSystemLines(id)) ChatTabs.systemLines else emptyList()
         // 稳定排序：同一时间戳时频道行在前（系统行时间戳已夹在已见频道行之后）。
         val merged = if (system.isEmpty()) lines else
@@ -196,20 +205,21 @@ object ChatTabView {
         while (shown.size > MAX_MESSAGES) shown.removeFirst()
     }
 
-    /** 外观与原版服务端系统消息一致（ChatListener 收到系统消息时用的来源与标签）。 */
+    /** 协议原文的外观与原版服务端系统消息一致（ChatListener 收到系统消息时用的来源与标签）。 */
     private fun message(entry: Entry): GuiMessage {
         val ticks = fade.addedTime(entry.id, guiTicks())
-        val system = entry.system
-        val body = system?.content() ?: component(entry.id, entry.json) ?: Component.literal("[频道消息无法显示]")
-        val content = if (TslModClient.config.chat.showTimestamps) Component.empty()
+        val vanilla = entry.system ?: entry.mirror
+        val body = vanilla?.content() ?: component(entry.id, entry.json) ?: Component.literal("[频道消息无法显示]")
+        val stamped = ChatCopyLayout.needsTimestamp(TslModClient.config.chat.showTimestamps, vanilla?.let { plainText(body) })
+        val content = if (stamped) Component.empty()
             .append(Component.literal(ChatCopyLayout.timestamp(entry.timestamp)).withStyle(ChatFormatting.GRAY))
             .append(body) else body
-        // 系统行保留原版来源与标签（含点击/悬停事件的原 Component）；签名不带入分栏，删除签名消息只影响原版。
+        // 系统行与借用的原版消息保留原版来源与标签（含点击/悬停事件的原 Component）；签名不带入分栏，删除签名消息只影响原版。
         //? if >=26.1 {
-        if (system != null) return GuiMessage(ticks, content, null, system.source(), system.tag())
+        if (vanilla != null) return GuiMessage(ticks, content, null, vanilla.source(), vanilla.tag())
         return GuiMessage(ticks, content, null, GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.systemSinglePlayer())
         //?} else {
-        /*if (system != null) return GuiMessage(ticks, content, null, system.tag())
+        /*if (vanilla != null) return GuiMessage(ticks, content, null, vanilla.tag())
         // 第三方 Mod（如隐藏系统消息竖线）可能把 GuiMessageTag.system() Mixin 为返回 null，
         // 显式标为可空以阻止 Kotlin 在 if 合并类型处生成 Intrinsics.checkNotNull。
         val tag: GuiMessageTag? =
@@ -218,15 +228,13 @@ object ChatTabView {
         *///?}
     }
 
-    private val zeroWidth = Regex("[\\u200B-\\u200D\\uFEFF]")
-
     fun plainText(line: ChatLine): String? = component(line.messageId, line.componentJson)?.plainOrNull()
 
     fun plainText(component: Component): String? = component.plainOrNull()
 
     private fun Component.plainOrNull(): String? = try {
         val raw = if (hasObjectContents(this)) stripObjectContents(this).string else string
-        if (zeroWidth.containsMatchIn(raw)) raw.replace(zeroWidth, "") else raw
+        raw.replace(ChatPassthrough.ZERO_WIDTH, "")
     } catch (_: RuntimeException) {
         null
     }
@@ -265,7 +273,7 @@ object ChatTabView {
 
     internal fun copyBody(chat: ChatComponent, message: GuiMessage): String? {
         if (chat !== tab) return message.content().plainOrNull()
-        // 原版队列最新在前，shown 最新在后；取原文，不靠字符串匹配去除时间戳。
+        // 原版队列最新在前，shown 最新在后；频道行取协议原文（不取借用的原版消息），不靠字符串匹配去除时间戳。
         val index = (chat as ChatComponentTabAccessor).`tslmod$allMessages`().indexOfFirst { it === message }
         val entry = shown.getOrNull(shown.lastIndex - index) ?: return null
         entry.system?.let { return it.content().plainOrNull() }

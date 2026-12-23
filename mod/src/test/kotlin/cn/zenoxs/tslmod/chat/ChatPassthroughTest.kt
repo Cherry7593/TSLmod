@@ -16,7 +16,8 @@ class ChatPassthroughTest {
     private val wall get() = 1_700_000_000_000L + now
 
     private fun vanilla(text: String) = p.vanillaMessage(text, text, now, wall)
-    private fun proto(text: String?, ts: Long = wall) = p.channelMessage(text, ts, now, wall)
+    private var nextId = 0
+    private fun proto(text: String?, ts: Long = wall) = p.channelMessage("m${nextId++}", text, ts, now, wall)
     /** 走 [ticks] 个客户端 tick，每 tick 50ms；返回本次确认的系统行。 */
     private fun ticks(n: Int = 2): List<String> = (1..n).flatMap { now += 50; p.tick(now).map { it.payload } }
     private fun shown() = p.items.map { it.payload }
@@ -130,12 +131,12 @@ class ChatPassthroughTest {
         p.vanillaMessage("待定中", "待定中", now, localWall())
         assertEquals(wall - 100 + fast, p.items.single().timestamp) // 未校时：只能用本地墙钟
         val server = wall
-        assertTrue(p.channelMessage("Ivy: hi", server, now, localWall())) // 首次校时：已显示行需要重排
+        assertTrue(p.channelMessage("ivy1", "Ivy: hi", server, now, localWall())) // 首次校时：已显示行需要重排
         assertTrue(p.items.single().timestamp < server, "公告必须排在之后的频道行前面")
         assertEquals(listOf("登录公告", "待定中"), ticks().let { shown() })
         assertTrue(p.items.last().timestamp >= p.items.first().timestamp)
         assertTrue(p.items.last().timestamp <= server)
-        assertFalse(p.channelMessage("Ivy: again", server + 10, now, localWall())) // 只校一次
+        assertFalse(p.channelMessage("ivy2", "Ivy: again", server + 10, now, localWall())) // 只校一次
     }
 
     @Test fun `retract removes deleted copies from pending and shown lines`() {

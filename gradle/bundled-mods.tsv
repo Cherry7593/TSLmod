@@ -7,3 +7,4 @@ mcedia_core_runtime	tobyprime/Mcedia	1.3.4	top.tobyprime	mcedia-core-runtime		an
 mcedia_core	tobyprime/Mcedia	1.3.4	top.tobyprime	mcedia-core	mc	any		minor	none	base
 mcedia_platforms	tobyprime/Mcedia	1.3.4	top.tobyprime	mcedia-platforms	mc	any		minor	none	base
 mcedia_mtv	tobyprime/McediaTV	1.4.9	top.tobyprime	mcedia-mtv	mc	any		minor	none	base
+yuisqueeze	Cherry7593/YuiSqueeze	0.3.0	io.github.cherry7593	yuisqueeze-fabric		any		exact	none	base	version_mc

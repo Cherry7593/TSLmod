@@ -81,7 +81,7 @@ class ChatStateTest {
     }
 
     @Test fun `revocation discards even staged history and forgotten PM peers`() {
-        snapshot("pm", "town", "global"); s.select("global"); live("pm", 1, "Alex"); live("pm", 2, "Bob")
+        snapshot("pm", "town", "global"); s.select("town"); live("pm", 1, "Alex"); live("pm", 2, "Bob")
         assertEquals(listOf("m1"), ids("pm:alex")); assertEquals("Bob", s.recentPeer); assertEquals(2, s.unread("pm"))
         s.select("pm:Alex"); assertEquals(1, s.unread("pm")); live("town", 3); history("town", true, false, 4)
         snapshot("global"); live("town", 6); history("town", false, true, 5); snapshot("pm", "town", "global")
@@ -172,18 +172,18 @@ class ChatStateTest {
         assertPublicAlerts(0, 0, 0)
     }
 
-    @Test fun `legacy global retains its own history and never aggregates town or PM`() {
+    @Test fun `legacy global retains its own history and adds PM but never town`() {
         snapshot("global", "local", "town", "pm")
         history("local", true, true, 1); history("global", true, true, 1, 2)
         mention("global", 3); mention("local", 3)
         live("town", 4); live("pm", 5, "Alex")
         assertFalse(s.select("all")); assertTrue(ids("all").isEmpty()); assertEquals("global", s.selected)
-        assertEquals(listOf("m1", "m2", "m3"), ids("global"))
+        assertEquals(listOf("m1", "m2", "m3", "m5"), ids("global"))
         assertEquals(listOf("m1", "m3"), ids("local"))
         assertPublicAlerts(1, 1, 1)
         s.select("global")
         assertPublicAlerts(0, 0, 0)
-        assertEquals(1, s.unread("town")); assertEquals(1, s.unread("pm"))
+        assertEquals(1, s.unread("town")); assertEquals(0, s.unread("pm"))
     }
 
     @Test fun `history suppresses a late public echo without linking town or PM badges`() {
@@ -191,7 +191,7 @@ class ChatStateTest {
         history("local", true, true, 1)
         mention("global", 1)
         assertPublicAlerts(0, 0, 0)
-        mention("global", 2); mention("local", 2); mention("town", 2); live("pm", 2, "Alex")
+        mention("global", 2); mention("local", 2); mention("town", 2); s.accept(Packet.Message("pm", row(2, "Alex")), browsing = false)
         assertEquals(2, s.totalMentions)
         s.select("local")
         assertPublicAlerts(0, 0, 1)
@@ -218,7 +218,7 @@ class ChatStateTest {
     }
 
     @Test fun `PM unread survives cache eviction and closing one contact leaves others unread`() {
-        snapshot("global", "pm"); repeat(120) { live("pm", it, "Alex") }; live("pm", 120, "Bob"); live("pm", 120, "BOB")
+        snapshot("global", "pm", "town"); s.select("town"); repeat(120) { live("pm", it, "Alex") }; live("pm", 120, "Bob"); live("pm", 120, "BOB")
         assertEquals(100, s.lines("pm").size); assertEquals(120, s.unread("pm:ALEX")); assertEquals(121, s.unread("pm"))
         s.select("pm:bob"); s.accept(Packet.Message("pm", row(121, "BoB")), browsing = false)
         s.closeContact("BOB"); assertEquals("pm", s.selected); assertEquals(120, s.unread("pm")); assertEquals(0, s.unread("pm:bob"))

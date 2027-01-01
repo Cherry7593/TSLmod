@@ -69,6 +69,17 @@ class ChatStateTest {
         s.select("local"); assertEquals(0, s.unread("local")); live("local", 7); assertEquals(0, s.unread("local"))
     }
 
+    @Test fun `global view shows private lines by time and reading it clears private badges`() {
+        snapshot("global", "town", "pm"); s.select("town")
+        live("global", 1); live("pm", 2, "Alex"); live("town", 3); live("pm", 4, "Bob"); live("global", 5)
+        assertEquals(listOf("m1", "m2", "m4", "m5"), ids("global")); assertEquals(2, s.unread("pm"))
+        s.select("global"); assertEquals(0, s.unread("pm")); assertEquals(0, s.unread("global"))
+        live("pm", 6, "Alex"); assertEquals(0, s.unread("pm"))
+        assertEquals(listOf("m2", "m4", "m6"), ids("pm")); assertEquals(listOf("m3"), ids("town"))
+        s.accept(Packet.Message("pm", row(7, "Bob")), browsing = false); assertEquals(1, s.unread("pm"))
+        assertEquals("m7", ids("global").last())
+    }
+
     @Test fun `revocation discards even staged history and forgotten PM peers`() {
         snapshot("pm", "town", "global"); s.select("global"); live("pm", 1, "Alex"); live("pm", 2, "Bob")
         assertEquals(listOf("m1"), ids("pm:alex")); assertEquals("Bob", s.recentPeer); assertEquals(2, s.unread("pm"))

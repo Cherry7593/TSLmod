@@ -237,7 +237,9 @@ class ChatState(private val hasDraft: () -> Boolean = { false }) {
     }
 
     private fun matches(view: String, channel: String, line: ChatLine) = view == channel ||
-        (channel == "pm" && view.startsWith("pm:") && line.pmPeer?.equals(view.substringAfter(':'), ignoreCase = true) == true)
+        // 综合同屏显示全部私聊，看着综合就算看过。
+        (channel == "pm" && (view == "global" ||
+            view.startsWith("pm:") && line.pmPeer?.equals(view.substringAfter(':'), ignoreCase = true) == true))
 
     private fun entries(id: String): Sequence<Entry> = when {
         id == "pm" -> pmBuckets.values.asSequence().flatMap { it.values.asSequence() }
@@ -245,9 +247,10 @@ class ChatState(private val hasDraft: () -> Boolean = { false }) {
         else -> visible[id]?.values?.asSequence() ?: emptySequence()
     }
 
+    /** 综合在公屏之外混入全部私聊（只影响显示，发言目标仍是公屏）。 */
     fun lines(id: String): List<ChatLine> {
-        val sorted = entries(id).map { it.line }.sortedWith(order).toList()
-        return if (id == "pm" && sorted.size > LIMIT) sorted.subList(sorted.size - LIMIT, sorted.size) else sorted
+        val rows = if (id == "global") entries(id) + entries("pm") else entries(id)
+        return rows.map { it.line }.sortedWith(order).toList().takeLast(LIMIT)
     }
     fun unread(id: String): Int = when {
         id == "pm" -> pmUnread.values.sum()
@@ -262,6 +265,7 @@ class ChatState(private val hasDraft: () -> Boolean = { false }) {
 
     fun markSelectedRead() {
         mentions.remove(selected)
+        if (selected == "global") pmUnread.clear()
         when {
             selected == "pm" -> pmUnread.clear()
             selected.startsWith("pm:") -> pmUnread.remove(selected.substringAfter(':').lowercase())

@@ -155,23 +155,24 @@ class SinglePublicChatTest {
         ack("town"); assertEquals("town", s.selected); assertNull(s.sendBlock())
     }
 
-    @Test fun `global merges only its own live and history and reading it leaves town mentions intact`() {
+    @Test fun `global merges public history with PM but not town and reading it leaves town mentions intact`() {
         fun line(n: Int) = ChatLine("m$n", n.toLong(), "Bob", "{}")
         fun live(channel: String, n: Int, browsing: Boolean = true) =
             s.accept(Packet.Message(channel, line(n)), browsing, "Yui") { "@Yui" }
         ack("global")
         s.accept(Packet.History("global", listOf(line(1)), true, false))
-        live("global", 2); live("global", 2); live("local", 4); live("town", 5); live("pm", 6)
+        live("global", 2); live("global", 2); live("local", 4); live("town", 5); live("pm", 6, false)
         s.accept(Packet.History("global", listOf(line(2)), false, true))
         live("global", 1, false)
-        assertEquals(listOf(line(1), line(2)), s.lines(s.selected))
+        assertEquals(listOf(line(1), line(2), line(6)), s.lines(s.selected))
         assertEquals(0, s.unread("global")); assertEquals(0, s.mentionCount("global"))
         live("global", 3, false); live("global", 3, false)
         assertEquals(1, s.unread("global")); assertEquals(1, s.mentionCount("global"))
         assertEquals(2, s.totalMentions)
+        assertEquals(1, s.unread("pm"))
         click("global"); ack("global")
         assertEquals(0, s.unread("global")); assertEquals(0, s.mentionCount("global"))
-        assertEquals(1, s.totalMentions); assertEquals(1, s.mentionCount("town")); assertEquals(1, s.unread("pm"))
+        assertEquals(1, s.totalMentions); assertEquals(1, s.mentionCount("town")); assertEquals(0, s.unread("pm"))
         s.accept(state("town"), browsing = false); assertEquals(1, s.totalMentions)
         s.markSelectedRead(); assertEquals(0, s.totalMentions)
     }
